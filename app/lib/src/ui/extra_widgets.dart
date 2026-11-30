@@ -538,3 +538,165 @@ class AutoSkillsWidget extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: out);
   }
 }
+
+
+// ---------------------------------------------------------------- shapeshifting
+
+/// Polymorphism extension (5E Wild Shape, Polymorph...): pick a form the GM
+/// added to the character in FGU and transform, or revert. Shown only when FGU
+/// has the extension and the character has forms.
+class ShapeshiftWidget extends StatefulWidget {
+  const ShapeshiftWidget({super.key, required this.ctx, required this.spec});
+  final SheetCtx ctx;
+  final Map<String, dynamic> spec;
+
+  @override
+  State<ShapeshiftWidget> createState() => _ShapeshiftWidgetState();
+}
+
+class _ShapeshiftWidgetState extends State<ShapeshiftWidget> {
+  String? _form;
+  String? _filter;
+
+  @override
+  Widget build(BuildContext context) {
+    final ctx = widget.ctx;
+    final link = ctx.link;
+    if (!link.kinds.contains('shapeshift')) return const SizedBox.shrink();
+    final forms = [
+      for (final e in childrenOf(ctx.node('polymorphism')).values)
+        if (e is Map && textAt(e, 'DisplayText').isNotEmpty && numAt(e, 'valid') != 0) textAt(e, 'DisplayText')
+    ]..sort();
+    final active = ctx.number('polymorphism.active') == 1;
+    final current = ctx.text('polymorphism_selected').replaceFirst(':::', '');
+    final filters = link.shapeFilters[ctx.actor] ?? const <String>[];
+    if (forms.isEmpty && !active) return const SizedBox.shrink();
+    final form = _form ?? (forms.contains(current) ? current : (forms.isEmpty ? null : forms.first));
+    final savedFilter = ctx.text('polymorphism_filter');
+    final filter = _filter ?? (filters.contains(savedFilter) ? savedFilter : (filters.isEmpty ? null : filters.first));
+    final formEntry = link.actors.where((a) => link.formOf(a) == ctx.actor).firstOrNull;
+
+    return Section(
+      title: (widget.spec['title'] as String?) ?? 'Shapeshift',
+      child: Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: active || formEntry != null
+              ? Row(children: [
+                  const Icon(Icons.pets),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text('Shapeshifted into ${current.isEmpty ? 'a form' : current}')),
+                  FilledButton.tonal(
+                    onPressed: () => link.shapeshift(ctx.actor, on: false),
+                    child: const Text('Revert'),
+                  ),
+                ])
+              : Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  if (filters.length > 1)
+                    DropdownButton<String>(
+                      value: filter,
+                      items: [for (final f in filters) DropdownMenuItem(value: f, child: Text(f))],
+                      onChanged: (v) => setState(() => _filter = v),
+                    ),
+                  DropdownButton<String>(
+                    value: form,
+                    hint: const Text('Pick a form'),
+                    items: [for (final f in forms) DropdownMenuItem(value: f, child: Text(f))],
+                    onChanged: (v) => setState(() => _form = v),
+                  ),
+                  FilledButton.icon(
+                    onPressed: form == null ? null : () => link.shapeshift(ctx.actor, on: true, form: form, filter: filter),
+                    icon: const Icon(Icons.pets),
+                    label: const Text('Transform'),
+                  ),
+                ]),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- summoned companions
+
+/// 5E summon stats on a companion (2024 rules: Primal Companion, summon spells):
+/// level, modifier, proficiency, attack and DC, which its abilities use.
+/// "Fill from" copies them from the character the companion belongs to.
+class SummonWidget extends StatelessWidget {
+  const SummonWidget({super.key, required this.ctx, required this.spec});
+  final SheetCtx ctx;
+  final Map<String, dynamic> spec;
+
+  static const _fields = [
+    ('summon_level', 'Level'),
+    ('summon_mod', 'Modifier'),
+    ('summon_pb', 'Proficiency'),
+    ('summon_attack', 'Attack'),
+    ('summon_dc', 'Save DC'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    if (ctx.node('summon') == null && ctx.node('summon_level') == null) return const SizedBox.shrink();
+    final owner = ctx.link.companionInfo(ctx.actor)?.linkedTo ?? '';
+    final ownerTree = ctx.link.trees[owner];
+    return Section(
+      title: (spec['title'] as String?) ?? 'Summon stats',
+      trailing: ownerTree == null
+          ? null
+          : TextButton.icon(
+              onPressed: () => _fillFrom(ownerTree),
+              icon: const Icon(Icons.download, size: 18),
+              label: Text('Fill from ${ctx.link.nameOf(owner)}'),
+            ),
+      child: Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final (field, label) in _fields)
+          InkWell(
+            onTap: () => ctx.editNumberAt(context, field, label),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(label, style: Theme.of(context).textTheme.labelSmall),
+                Text(plain(ctx.number(field)), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+              ]),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  /// Rangers use their ranger level and Wisdom; anyone else their total level
+  /// and best spellcasting ability (Int, Wis or Cha).
+  void _fillFrom(Map<String, dynamic> owner) {
+    var level = numAt(owner, 'level') ?? 0;
+    String? stat;
+    for (final c in childrenOf(getNode(owner, 'classes')).values) {
+      if (textAt(c, 'name').toLowerCase().contains('ranger')) {
+        level = numAt(c, 'level') ?? level;
+        stat = 'wisdom';
+      }
+    }
+    if (stat == null) {
+      num best = -99;
+      for (final s in const ['intelligence', 'wisdom', 'charisma']) {
+        final b = numAt(owner, 'abilities.$s.bonus') ?? -99;
+        if (b > best) {
+          best = b;
+          stat = s;
+        }
+      }
+    }
+    final mod = numAt(owner, 'abilities.$stat.bonus') ?? 0;
+    final pb = numAt(owner, 'profbonus') ?? 2;
+    ctx.set('summon', 1, vtype: 'number', label: 'Summon');
+    ctx.set('summon_level', level, vtype: 'number', label: 'Summon level');
+    ctx.set('summon_mod', mod, vtype: 'number', label: 'Summon modifier');
+    ctx.set('summon_pb', pb, vtype: 'number', label: 'Summon proficiency');
+    ctx.set('summon_attack', mod + pb, vtype: 'number', label: 'Summon attack');
+    ctx.set('summon_dc', 8 + mod + pb, vtype: 'number', label: 'Summon DC');
+  }
+}

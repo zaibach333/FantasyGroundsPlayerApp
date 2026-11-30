@@ -18,7 +18,8 @@
 - **Spell casting** that spends the slot level you choose.
 - **Requested Rolls** prompts from the GM, answered on the device.
 - **Your own dice:** type in physical dice results instead of letting FGU roll.
-- **Companions:** take a familiar, pet or summon from the combat tracker and play it too.
+- **Companions:** take a familiar, pet or summon from the combat tracker, and link it to your character so it comes along in every fight (ranger companions, with their summon stats).
+- **Shapeshifting** with the [Polymorphism](https://forge.fantasygrounds.com/) extension (druid Wild Shape, Polymorph...): transform, play the form, revert.
 - **Party loot:** take items the GM puts on the party sheet.
 - **Chat** with dice results, posting as your character. Portraits and tokens.
 
@@ -142,8 +143,8 @@ Locally the key lives in `secrets/` (gitignored: `upload.jks`, its passwords in 
 
 ## Roadmap
 
-- [ ] Ranger companions and other NPCs that belong to a character (beyond friendly combat tracker creatures)
-- [ ] Shapeshifting: support for extensions such as Polymorphism (5E druid Wild Shape and similar)
+- [x] Ranger companions: companions linked to a character, summon stats
+- [x] Shapeshifting via the Polymorphism extension (only when it's loaded)
 - [ ] Pathfinder / 3.5E layout packs
 - [ ] 5E power "use" counters
 

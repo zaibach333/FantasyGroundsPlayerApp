@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import __version__
-from .ctview import ct_view, visible_ct_paths
+from .ctview import ct_view, link_record, visible_ct_paths
 from .devices import Device, DeviceRegistry
 from .fgu_link import CommandInbox, OutboxReader
 from .images import ImageResolver
@@ -32,7 +32,7 @@ COMMAND_TIMEOUT = 20.0
 RESYNC_RETRY = 5.0
 RELEASE_AFTER_DISCONNECT = 60.0   # free a device's characters if it doesn't come back
 FORWARDED_KINDS = {"attack", "damage", "power", "skill", "save", "check", "init", "death", "dice",
-                   "cast", "npcpower", "npcskill", "spell", "miscaction"}
+                   "cast", "npcpower", "npcskill", "spell", "miscaction", "shapeshift"}
 
 
 class Client:
@@ -42,6 +42,7 @@ class Client:
         self.device: Device | None = None
         self.pending_pair: dict | None = None
         self.sent: list[dict] = []     # used by tests
+        self.last_actors: list[str] = []   # the actors this device was last told it controls
 
     def send(self, msg: dict) -> None:
         self.sent.append(msg)
@@ -64,12 +65,25 @@ def _v(node: Any, key: str, default: Any = None) -> Any:
 
 
 def is_companion_entry(entry: Any) -> bool:
-    """A friendly, non-PC combat tracker entry a player may control (familiar, pet, summon)."""
+    """A friendly, non-PC combat tracker entry a player may control (familiar, pet, summon).
+    Shapeshifted forms (Polymorphism) belong to their character and aren't listed."""
     if not isinstance(entry, dict) or _v(entry, "friendfoe") != "friend":
+        return False
+    if _v(entry, "polymorphism_originator"):
         return False
     link = _v(entry, "link")
     record = link[1] if isinstance(link, list) and len(link) == 2 else ""
     return not str(record).startswith("charsheet.")
+
+
+def companion_key(entry: Any) -> str:
+    """What a companion is remembered by across encounters: its NPC record
+    (each new CT entry links the same record), or its name as a fallback."""
+    record = link_record(entry) if isinstance(entry, dict) else ""
+    if not record:
+        src = _v(entry, "sourcelink")
+        record = src[1] if isinstance(src, list) and len(src) == 2 else ""
+    return record or f"name:{_v(entry, 'name', '')}"
 
 
 class Hub:
@@ -100,6 +114,7 @@ class Hub:
         self._loot_last: list | None = None
         self._release_at: dict[str, float] = {}   # device id -> when to free its characters
         self.action_texts: dict[str, dict] = {}   # actor -> {node path(#part): text}
+        self.shape_info: dict[str, list] = {}     # character -> Polymorphism filters
         self._texts_due: dict[str, float] = {}    # actor -> when to ask FGU for fresh texts
 
     # ------------------------------------------------------------------ FGU side
@@ -110,6 +125,8 @@ class Hub:
             self.ruleset = self.outbox.ruleset
             for c in self.authed_clients():
                 self.send_layouts(c)
+        if self.outbox.kinds is not None and self.outbox.kinds != self.kinds:
+            self.set_kinds(self.outbox.kinds)
         if resync:
             if self.synced:
                 log.info("FGU session changed or journal gap; resyncing.")
@@ -163,7 +180,7 @@ class Hub:
                 if etype != "del":
                     op["v"] = self.store.get(path)
                 for c in self.authed_clients():
-                    if any(under(path, a) for a in c.device.actors):
+                    if any(under(path, a) for a in c.last_actors):
                         patches.setdefault(c, []).append(op)
                 for a in self.claimed_actors():
                     if under(path, a):
@@ -178,15 +195,19 @@ class Hub:
                 self.on_actor_actions(ev)
             elif etype == "action_texts":
                 self.on_action_texts(ev)
+            elif etype == "shape_info":
+                self.on_shape_info(ev)
             elif etype == "hello":
                 self.ruleset = str(ev.get("ruleset") or self.ruleset)
-                self.kinds = [str(k) for k in ev.get("kinds") or []]
+                if ev.get("kinds"):
+                    self.set_kinds([str(k) for k in ev["kinds"]])
                 if self.images and ev.get("campaign"):
                     self.images.set_campaign(str(ev["campaign"]))
         for c, ops in patches.items():
             c.send({"t": "patch", "ops": ops})
         if ct_dirty:
             self.broadcast_ct()
+            self.refresh_actor_sets()
         if chars_dirty:
             self.broadcast_characters()
         if loot_dirty:
@@ -215,13 +236,13 @@ class Hub:
             if self.images:
                 self.images.guess_campaign(list(self.store.children("charsheet")))
         for c in self.authed_clients():
-            for actor in c.device.actors:
+            for actor in c.last_actors:
                 if any(under(actor, r) for r in roots):
                     self.send_tree(c, actor)
         for actor in self.claimed_actors():
             self.request_texts(actor)
-            if actor.startswith("combattracker."):
-                self.send_fgu({"type": "actor_actions", "actor": actor})
+            self.request_extras(actor)
+        self.refresh_actor_sets()
         return True
 
     def on_chat(self, msg: dict) -> None:
@@ -251,7 +272,7 @@ class Hub:
             self.prompts.pop(pid, None)
             msg = {"t": "rr", "op": "close", "id": pid, "actor": actor}
         for c in self.authed_clients():
-            if actor in c.device.actors:
+            if actor in c.last_actors:
                 c.send(msg)
 
     def on_actor_actions(self, ev: dict) -> None:
@@ -261,11 +282,92 @@ class Hub:
             powers = {}
         self.actor_actions[actor] = powers
         for c in self.authed_clients():
-            if actor in c.device.actors:
+            if actor in c.last_actors:
                 c.send({"t": "actor_actions", "actor": actor, "powers": powers})
 
     def claimed_actors(self) -> set[str]:
-        return {a for c in self.authed_clients() for a in c.device.actors}
+        return {a for c in self.authed_clients() for a in c.last_actors}
+
+    def actors_of(self, dev: Device | None) -> list[str]:
+        """Everything a device controls: the actors it took, plus the shapeshifted
+        forms (Polymorphism) of its characters and the companions linked to them."""
+        if not dev:
+            return []
+        out = list(dev.actors)
+        base = set(dev.actors)
+        for key, entry in self.store.children("combattracker.list").items():
+            if not isinstance(entry, dict):
+                continue
+            path = f"combattracker.list.{key}"
+            if path in base:
+                continue
+            originator = _v(entry, "polymorphism_originator")
+            if originator and originator in base:
+                out.append(path)
+            elif is_companion_entry(entry) and self.registry.links.get(companion_key(entry)) in base:
+                out.append(path)
+        return out
+
+    def refresh_actor_sets(self) -> None:
+        for c in self.authed_clients():
+            self.refresh_client(c)
+
+    def refresh_client(self, c: Client, force: bool = False) -> None:
+        """Tell a device when its actors change (a form appears, a linked companion
+        joins combat...) and send it what it needs for the new ones."""
+        new = self.actors_of(c.device)
+        if new == c.last_actors and not force:
+            return
+        added = [a for a in new if a not in c.last_actors]
+        c.last_actors = new
+        c.send({"t": "actors", "actors": new})
+        for actor in added:
+            self.actor_added(c, actor)
+        self.update_device_summary()
+
+    def actor_added(self, c: Client, actor: str) -> None:
+        self.send_tree(c, actor)
+        if actor in self.action_texts:
+            c.send({"t": "action_texts", "actor": actor, "texts": self.action_texts[actor]})
+        else:
+            self.request_texts(actor)
+        if actor in self.actor_actions:
+            c.send({"t": "actor_actions", "actor": actor, "powers": self.actor_actions[actor]})
+        if actor in self.shape_info:
+            c.send({"t": "shape_info", "actor": actor, "filters": self.shape_info[actor]})
+        self.request_extras(actor)
+        for p in self.prompts.values():
+            if p["actor"] == actor:
+                c.send({"t": "rr", "op": "open", **p})
+
+    def request_extras(self, actor: str) -> None:
+        """NPC abilities for creatures; Polymorphism forms for characters (if loaded)."""
+        if not self.synced:
+            return
+        if actor.startswith("combattracker."):
+            self.send_fgu({"type": "actor_actions", "actor": actor})
+        elif actor.startswith("charsheet.") and "shapeshift" in self.kinds:
+            self.send_fgu({"type": "shape_info", "actor": actor})
+
+    def set_kinds(self, kinds: list[str]) -> None:
+        """FGU's supported action kinds changed (or we learned them late): tell
+        devices, and ask for anything that depends on them (Polymorphism forms)."""
+        gained_shapes = "shapeshift" in kinds and "shapeshift" not in self.kinds
+        self.kinds = list(kinds)
+        for c in self.authed_clients():
+            c.send({"t": "status", **self.status()})
+        if gained_shapes:
+            for actor in self.claimed_actors():
+                if actor.startswith("charsheet."):
+                    self.request_extras(actor)
+
+    def on_shape_info(self, ev: dict) -> None:
+        actor = str(ev.get("actor") or "")
+        filters = [str(f) for f in (ev.get("filters") or []) if isinstance(f, str)]
+        self.shape_info[actor] = filters
+        for c in self.authed_clients():
+            if actor in c.last_actors:
+                c.send({"t": "shape_info", "actor": actor, "filters": filters})
 
     def request_texts(self, actor: str, delay: float = 0.0) -> None:
         """Ask FGU for button texts soon (debounced, so a burst of edits asks once)."""
@@ -276,7 +378,7 @@ class Hub:
         texts = ev.get("texts") if isinstance(ev.get("texts"), dict) else {}
         self.action_texts[actor] = texts
         for c in self.authed_clients():
-            if actor in c.device.actors:
+            if actor in c.last_actors:
                 c.send({"t": "action_texts", "actor": actor, "texts": texts})
 
     def tick(self) -> None:
@@ -318,8 +420,10 @@ class Hub:
         for key, entry in self.store.children("combattracker.list").items():
             if is_companion_entry(entry):
                 path = f"combattracker.list.{key}"
+                owner = self.registry.links.get(companion_key(entry), "")
                 companions.append({"path": path, "name": _v(entry, "name", key), "token": _v(entry, "token", "") or "",
-                                   "holders": self.registry.holders(path)})
+                                   "holders": self.registry.holders(path), "linked_to": owner,
+                                   "linked_name": self.store.value(owner + ".name", "") if owner else ""})
         companions.sort(key=lambda c: str(c["name"]).lower())
         return {"list": chars, "companions": companions}
 
@@ -408,7 +512,7 @@ class Hub:
 
     def update_device_summary(self) -> None:
         self.inbox.devices = [{"name": c.device.name, "actors": ", ".join(
-            str(self.store.value(a + ".name", a)) for a in c.device.actors)} for c in self.authed_clients()]
+            str(self.store.value(a + ".name", a)) for a in c.last_actors)} for c in self.authed_clients()]
 
     def handle(self, c: Client, msg: dict) -> None:
         t = msg.get("t")
@@ -424,6 +528,7 @@ class Hub:
             "claim": self.on_claim, "release": self.on_release, "cmd": self.on_cmd,
             "rename": self.on_rename, "resync": self.on_resync, "image": self.on_image,
             "release_all": lambda c, m: self.release_all(c.device),
+            "link_companion": self.on_link_companion,
             "ping": lambda c, m: c.send({"t": "pong"}),
         }.get(t)
         if handler:
@@ -468,6 +573,7 @@ class Hub:
             self.registry.release(dev, actor)
         for c in self.authed_clients():
             if c.device is dev:
+                c.last_actors = []
                 c.send({"t": "actors", "actors": []})
         if notify:
             self.broadcast_characters(force=True)
@@ -479,30 +585,20 @@ class Hub:
             # A new login starts with no characters; reconnects after a Wi-Fi blip keep them.
             self.release_all(dev, notify=False)
         c.device = dev
+        c.last_actors = self.actors_of(dev)
         log.info("Device connected: %s", dev.name)
         msg = {"t": "welcome", "proto": PROTOCOL_VERSION, "server": {"name": self.server_name, "version": __version__},
-               "device": {"id": dev.id, "name": dev.name}, "actors": list(dev.actors), "status": self.status()}
+               "device": {"id": dev.id, "name": dev.name}, "actors": list(c.last_actors), "status": self.status()}
         if token:
             msg["token"] = dev.token
         c.send(msg)
         self.send_layouts(c)
         c.send({"t": "characters", **self.characters()})
-        for actor in dev.actors:
-            self.send_tree(c, actor)
-            if actor in self.action_texts:
-                c.send({"t": "action_texts", "actor": actor, "texts": self.action_texts[actor]})
-            else:
-                self.request_texts(actor)
-            if actor in self.actor_actions:
-                c.send({"t": "actor_actions", "actor": actor, "powers": self.actor_actions[actor]})
-            elif actor.startswith("combattracker.") and self.synced:
-                self.send_fgu({"type": "actor_actions", "actor": actor})
         c.send({"t": "ct", "v": self._ct_last or ct_view(self.store)})
         c.send({"t": "loot", "items": self.loot()})
         c.send({"t": "chat", "msgs": list(self.chat), "history": True})
-        for p in self.prompts.values():
-            if p["actor"] in dev.actors:
-                c.send({"t": "rr", "op": "open", **p})
+        for actor in c.last_actors:
+            self.actor_added(c, actor)
         self.update_device_summary()
 
     def on_rename(self, c: Client, msg: dict) -> None:
@@ -510,10 +606,9 @@ class Hub:
         self.broadcast_characters(force=True)
 
     def on_resync(self, c: Client, msg: dict) -> None:
-        for actor in c.device.actors:
+        for actor in c.last_actors:
             self.send_tree(c, actor)
-            if actor.startswith("combattracker.") and self.synced:
-                self.send_fgu({"type": "actor_actions", "actor": actor})
+            self.request_extras(actor)
         c.send({"t": "ct", "v": self._ct_last or ct_view(self.store)})
         c.send({"t": "loot", "items": self.loot()})
 
@@ -531,22 +626,30 @@ class Hub:
             c.send({"t": "error", "error": "You can only take characters, or friendly creatures in the combat tracker."})
             return
         self.registry.claim(c.device, actor)
-        c.send({"t": "actors", "actors": list(c.device.actors)})
-        self.send_tree(c, actor)
-        self.request_texts(actor)
-        if actor.startswith("combattracker.") and self.synced:
-            self.send_fgu({"type": "actor_actions", "actor": actor})
-        for p in self.prompts.values():
-            if p["actor"] == actor:
-                c.send({"t": "rr", "op": "open", **p})
+        self.refresh_client(c, force=True)
         self.broadcast_characters(force=True)
-        self.update_device_summary()
 
     def on_release(self, c: Client, msg: dict) -> None:
         self.registry.release(c.device, str(msg.get("actor") or ""))
-        c.send({"t": "actors", "actors": list(c.device.actors)})
+        self.refresh_client(c, force=True)
         self.broadcast_characters(force=True)
-        self.update_device_summary()
+
+    def on_link_companion(self, c: Client, msg: dict) -> None:
+        """Remember that a companion belongs to one of this device's characters
+        (or forget it, with no character). Whoever plays that character then
+        gets the companion whenever it's in the combat tracker."""
+        companion = str(msg.get("companion") or "")
+        character = str(msg.get("actor") or "")
+        entry = self.store.get(companion)
+        if companion not in c.last_actors or not is_companion_entry(entry):
+            c.send({"t": "error", "error": "You can only link a companion you control."})
+            return
+        if character and (character not in c.device.actors or not character.startswith("charsheet.")):
+            c.send({"t": "error", "error": "You can only link a companion to your own character."})
+            return
+        self.registry.set_link(companion_key(entry), character or None)
+        self.broadcast_characters(force=True)
+        self.refresh_actor_sets()
 
     def on_image(self, c: Client, msg: dict) -> None:
         key = str(msg.get("key") or "")
@@ -567,7 +670,7 @@ class Hub:
     def validate(self, c: Client, cmd: dict) -> str | None:
         """Returns an error message, or None if the device may do this."""
         ctype = cmd.get("type")
-        actors = c.device.actors
+        actors = self.actors_of(c.device)
         actor = str(cmd.get("actor") or "")
         if ctype in ("perform", "set_targets", "take_item") or (ctype == "chat" and actor):
             if actor not in actors:
@@ -582,6 +685,11 @@ class Hub:
             if any(t not in visible for t in cmd.get("targets") or []):
                 return "Unknown target."
             cmd["manual"] = bool(cmd.get("manual"))
+            if cmd.get("kind") == "shapeshift":
+                if not actor.startswith("charsheet.") or cmd.get("op") not in ("on", "off"):
+                    return "Only characters can shapeshift."
+                if "shapeshift" not in self.kinds:
+                    return "Shapeshifting needs the Polymorphism extension in Fantasy Grounds."
             keys = cmd.get("keys")
             if keys is not None:
                 if (not isinstance(keys, list) or len(keys) > 8

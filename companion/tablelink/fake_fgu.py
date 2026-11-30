@@ -90,6 +90,11 @@ def demo_party() -> Store:
             "powermeta": {"spellslots1": {"max": ["number", 3], "used": ["number", 0]},
                           "spellslots2": {"max": ["number", 1], "used": ["number", 0]}},
             "notes": ["string", ""],
+            "polymorphism": {"id-00001": {"DisplayText": ["string", "Wolf (beast)"], "Record": ["string", "npc.wolf"],
+                                          "class": ["string", "npc"], "valid": ["number", 1]},
+                             "id-00002": {"DisplayText": ["string", "Brown Bear (beast)"], "Record": ["string", "npc.bear"],
+                                          "class": ["string", "npc"], "valid": ["number", 1]}},
+            "polymorphism_selected": ["string", ""],
         })
     char("id-00001", "Ruven", 25, 14, ["Longbow", "Dagger"], ["Stealth", "Perception", "Survival"])
     char("id-00002", "Brakka", 31, 16, ["Greataxe", "Javelin"], ["Athletics", "Intimidation"])
@@ -122,6 +127,9 @@ def demo_party() -> Store:
 
 
 class FakeFGU:
+    KINDS = ["attack", "damage", "power", "cast", "skill", "save", "check", "init", "death", "dice",
+             "npcpower", "npcskill", "shapeshift"]
+
     def __init__(self, data_dir: Path, store: Store, ruleset: str = "5E"):
         self.data_dir = Path(data_dir)
         self.store = store
@@ -146,8 +154,9 @@ class FakeFGU:
         del self.events[:-MAX_EVENTS]
 
     def flush(self) -> None:
-        text = ('{"version":1,"session":"%s","wakeups":%d,"lastseq":%d,"commandseq":%d,"ruleset":"%s","events":[%s]}'
-                % (self.session, self.wakeups, self.seq, self.last_cmd, self.ruleset, ",".join(self.events)))
+        text = ('{"version":1,"session":"%s","wakeups":%d,"lastseq":%d,"commandseq":%d,"ruleset":"%s","kinds":%s,"events":[%s]}'
+                % (self.session, self.wakeups, self.seq, self.last_cmd, self.ruleset, json.dumps(self.KINDS),
+                   ",".join(self.events)))
         atomic_write(self.data_dir / OUTBOX_FILENAME, text)
 
     def snapshot(self, paths: list[str]) -> None:
@@ -185,7 +194,9 @@ class FakeFGU:
     # --- lifecycle
 
     def start(self) -> None:
-        self.emit({"type": "hello", "ruleset": self.ruleset, "version": 1})
+        self.emit({"type": "hello", "ruleset": self.ruleset, "version": 1,
+                   "kinds": ["attack", "damage", "power", "cast", "skill", "save", "check", "init", "death", "dice",
+                             "npcpower", "npcskill", "shapeshift"]})
         self.snapshot(["charsheet", "combattracker", "partysheet"])
         self.flush()
 
@@ -288,6 +299,8 @@ class FakeFGU:
                 self.actor_actions(str(cmd.get("actor")))
             elif ctype == "action_texts":
                 self.action_texts(str(cmd.get("actor")))
+            elif ctype == "shape_info":
+                self.emit({"type": "shape_info", "actor": cmd.get("actor"), "filters": ["Wild Shape"]})
             elif ctype == "ping":
                 pass
             else:
@@ -324,6 +337,47 @@ class FakeFGU:
         else:
             self.set(source + ".count", "number", have - n)
         self.chat("", f"[Party] -> [{self.name_of(actor)}] : {self.store.value(new + '.name')}" + (f" ({n}x)" if n > 1 else ""))
+
+    def shapeshift(self, actor: str, cmd: dict) -> None:
+        """Like the Polymorphism extension: the character's CT entry is swapped
+        for a form entry pointing back at the character, and swapped back."""
+        ct = self.store.children("combattracker.list")
+        mine = next((k for k, e in ct.items() if is_leaf(e.get("link")) and e["link"][1][1] == actor), None)
+        form = next((k for k, e in ct.items() if self.store.value(f"combattracker.list.{k}.polymorphism_originator") == actor), None)
+        if cmd.get("op") == "on":
+            name = str(cmd.get("form") or self.store.value(actor + ".polymorphism_selected", "") or "")
+            if not name:
+                raise ValueError("pick a form first")
+            if mine is None:
+                raise ValueError("add the character to the combat tracker first")
+            self.set(actor + ".polymorphism_selected", "string", name)
+            base = f"combattracker.list.{mine}"
+            init = self.store.value(base + ".initresult", 10)
+            self.store.delete(base)
+            self.emit({"type": "del", "path": base})
+            new = "combattracker.list.id-00099"
+            self.store.put(new, {"name": ["string", name.split(" (")[0]], "friendfoe": ["string", "friend"],
+                                 "hptotal": ["number", 11], "wounds": ["number", 0], "initresult": ["number", init],
+                                 "polymorphism_originator": ["string", actor],
+                                 "link": ["windowreference", ["npc", "npc.wolf"]],
+                                 "actions": {"id-00001": {"name": ["string", "Bite"],
+                                             "desc": ["string", "Melee Weapon Attack: +4 to hit. Hit: 7 (2d4 + 2) piercing damage."]}}})
+            self.emit({"type": "add", "path": new, "v": self.store.get(new)})
+            self.set(actor + ".polymorphism.active", "number", 1)
+            self.chat("", f"{self.name_of(actor)} shapeshifts into {name}.")
+        else:
+            if form is None:
+                raise ValueError("not shapeshifted")
+            path = f"combattracker.list.{form}"
+            self.store.delete(path)
+            self.emit({"type": "del", "path": path})
+            back = "combattracker.list.id-00001"
+            self.store.put(back, {"name": ["string", self.name_of(actor)], "friendfoe": ["string", "friend"],
+                                  "hptotal": ["number", 25], "wounds": ["number", 0], "initresult": ["number", 17],
+                                  "link": ["windowreference", ["charsheet", actor]]})
+            self.emit({"type": "add", "path": back, "v": self.store.get(back)})
+            self.set(actor + ".polymorphism.active", "number", 0)
+            self.chat("", f"{self.name_of(actor)} returns to their own form.")
 
     def action_texts(self, actor: str) -> None:
         texts = {}
@@ -389,6 +443,9 @@ class FakeFGU:
                 raise ValueError(f"no level {level} spell slots left")
             self.set(f"{actor}.powermeta.spellslots{level}.used", "number", used + 1)
             self.chat(name, f"[CAST] {label} (level {level}) {tag}")
+            return
+        if kind == "shapeshift":
+            self.shapeshift(actor, cmd)
             return
         if kind == "npcskill":
             self.chat(name, f"[SKILL] {cmd.get('skill')} {tag}", [("d20", random.randint(1, 20))], int(cmd.get("bonus") or 0))

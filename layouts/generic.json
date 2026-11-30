@@ -40,6 +40,10 @@
       "icon": "swords",
       "widgets": [
         {
+          "type": "shapeshift",
+          "title": "Shapeshift"
+        },
+        {
           "type": "autoActions"
         }
       ]

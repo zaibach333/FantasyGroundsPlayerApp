@@ -20,10 +20,12 @@ class CommandInfo {
 }
 
 class CharacterInfo {
-  CharacterInfo(this.path, this.name, this.holders);
+  CharacterInfo(this.path, this.name, this.holders, {this.linkedTo = '', this.linkedName = ''});
   final String path;
   final String name;
   final List<String> holders;
+  final String linkedTo;     // companions: the character they belong to
+  final String linkedName;
 }
 
 class ChatMessage {
@@ -145,6 +147,38 @@ class TableLink extends ChangeNotifier {
 
   final StreamController<RollPrompt> _newPrompts = StreamController.broadcast();
   Stream<RollPrompt> get newPrompts => _newPrompts.stream;
+
+  /// Actors this device just gained (e.g. a shapeshifted form, a linked companion).
+  final StreamController<String> _newActors = StreamController.broadcast();
+  Stream<String> get newActors => _newActors.stream;
+
+  /// Polymorphism extension: the spells/features each character can shapeshift with.
+  final Map<String, List<String>> shapeFilters = {};
+
+  /// The character a shapeshifted form (Polymorphism) belongs to, or ''.
+  String formOf(String actor) => textAt(trees[actor], 'polymorphism_originator');
+
+  /// "Wolf (Ruven's form)" for forms; the plain name otherwise.
+  String labelOf(String actor) {
+    final owner = formOf(actor);
+    return owner.isEmpty ? nameOf(actor) : '${nameOf(actor)} (${nameOf(owner)}\'s form)';
+  }
+
+  int shapeshift(String actor, {required bool on, String? form, String? filter}) => _command({
+        'type': 'perform', 'kind': 'shapeshift', 'actor': actor, 'op': on ? 'on' : 'off',
+        'form': ?form, 'filter': ?filter, 'targets': <String>[],
+      }, on ? 'Shapeshift' : 'Revert');
+
+  /// Remember a companion as belonging to a character ('' to unlink).
+  void linkCompanion(String companion, String character) =>
+      _send({'t': 'link_companion', 'companion': companion, 'actor': character});
+
+  CharacterInfo? companionInfo(String path) {
+    for (final c in companions) {
+      if (c.path == path) return c;
+    }
+    return null;
+  }
 
   WebSocket? _ws;
   int _nextCmd = 1;
@@ -322,7 +356,8 @@ class TableLink extends ChangeNotifier {
         List<CharacterInfo> read(Object? list) => [
               for (final c in (list as List? ?? const []))
                 if (c is Map)
-                  CharacterInfo('${c['path']}', '${c['name']}', [for (final h in (c['holders'] as List? ?? const [])) '$h'])
+                  CharacterInfo('${c['path']}', '${c['name']}', [for (final h in (c['holders'] as List? ?? const [])) '$h'],
+                      linkedTo: '${c['linked_to'] ?? ''}', linkedName: '${c['linked_name'] ?? ''}')
             ];
         characters = read(m['list']);
         companions = read(m['companions']);
@@ -350,8 +385,14 @@ class TableLink extends ChangeNotifier {
         final data = m['data'];
         images[key] = TokenImage(data is String ? base64Decode(data) : null);
       case 'actors':
+        final before = actors.toSet();
         actors = [for (final a in (m['actors'] as List? ?? const [])) '$a'];
         trees.removeWhere((k, _) => !actors.contains(k));
+        for (final a in actors) {
+          if (!before.contains(a)) _newActors.add(a);
+        }
+      case 'shape_info':
+        shapeFilters['${m['actor']}'] = [for (final f in (m['filters'] as List? ?? const [])) '$f'];
       case 'tree':
         final path = '${m['path']}';
         final v = normalize(m['v']);
@@ -568,6 +609,7 @@ class TableLink extends ChangeNotifier {
     _closeSocket();
     _errors.close();
     _newPrompts.close();
+    _newActors.close();
     super.dispose();
   }
 }

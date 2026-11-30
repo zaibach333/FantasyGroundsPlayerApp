@@ -143,6 +143,7 @@ class ExportTests(unittest.TestCase):
     def test_startup_hello_and_snapshot(self):
         out = self.h.outbox()
         self.assertEqual(out["ruleset"], "5E")
+        self.assertIn("attack", out["kinds"])          # in every outbox write, not only in "hello"
         types = [e["type"] for e in out["events"]]
         self.assertEqual(types[:2], ["hello", "snapshot"])
         snap = self.h.snapshot()
@@ -384,6 +385,48 @@ class NewFeatureTests(unittest.TestCase):
         roll = self.rolls()[-1]
         self.assertEqual(roll.rRoll.sDesc, "[EFFECT] Sneak Attack; DMG: 2d6 [ROLL]")
         self.assertEqual(len(list(roll.vTargets.values())), 0)   # self effect: dropped targets not applied
+
+    def test_shapeshift_only_with_polymorphism(self):
+        cid = self.h.command("perform", actor="charsheet.id-00001", kind="shapeshift", op="on", device="T")
+        self.assertIn("not supported", self.h.ack(cid)["error"])
+        self.assertNotIn("shapeshift", self.h.events("hello")[0].get("kinds", []))
+        cid = self.h.command("shape_info", actor="charsheet.id-00001")
+        self.assertFalse(self.h.ack(cid)["ok"])
+
+    def test_shapeshift_with_polymorphism(self):
+        E, lua, s = self.h.E, self.h.lua, self.h.set
+        E.CombatManager = lua.eval("""function(E) return { getCombatantNodes = function()
+            return E.DB.getChildren("combattracker.list"); end } end""")(E)
+        E.PolymorphismManager = lua.eval("""function(E, T) return {
+            ClearInternalFlags = function() T.polyCleared = true; end,
+            NotifyHostPolymorphismActivated = function(nodeCT, bHost, nHP, bRevert)
+                T.poly = { ct = E.DB.getPath(nodeCT), revert = bRevert,
+                           selected = E.DB.getValue("charsheet.id-00001.polymorphism_selected", ""),
+                           active = E.DB.getValue("charsheet.id-00001.polymorphism.active", -1) };
+            end,
+            buildPolyFilterList = function() return { "Wild Shape" }; end,
+        } end""")(E, self.h.T)
+        cid = self.h.command("perform", actor="charsheet.id-00001", kind="shapeshift", op="on", device="T")
+        self.assertIn("pick a form", self.h.ack(cid)["error"])
+        cid = self.h.command("perform", actor="charsheet.id-00001", kind="shapeshift", op="on",
+                             form="Wolf (beast)", filter="Wild Shape", device="T")
+        self.assertTrue(self.h.ack(cid)["ok"], self.h.ack(cid))
+        p = self.h.T.poly
+        self.assertEqual((p.ct, p.revert, p.selected, p.active), ("combattracker.list.id-00001", False, "Wolf (beast)", 1))
+        self.assertEqual(self.h.E.DB.getValue("charsheet.id-00001.polymorphism_filter"), "Wild Shape")
+        # the form's CT entry now stands in for the character
+        self.h.E.DB.deleteNode("combattracker.list.id-00001")
+        s("combattracker.list.id-00009.name", "string", "Wolf")
+        s("combattracker.list.id-00009.polymorphism_originator", "string", "charsheet.id-00001")
+        cid = self.h.command("set_targets", actor="charsheet.id-00001", targets=["combattracker.list.id-00002"])
+        self.assertTrue(self.h.ack(cid)["ok"], self.h.ack(cid))
+        self.assertEqual(list(self.h.T.ctTargets["combattracker.list.id-00009"].values()), ["combattracker.list.id-00002"])
+        cid = self.h.command("perform", actor="charsheet.id-00001", kind="shapeshift", op="off", device="T")
+        self.assertTrue(self.h.ack(cid)["ok"], self.h.ack(cid))
+        self.assertEqual((self.h.T.poly.ct, self.h.T.poly.revert, self.h.T.poly.active),
+                         ("combattracker.list.id-00009", True, 0))
+        cid = self.h.command("shape_info", actor="charsheet.id-00001")
+        self.assertEqual(self.h.events("shape_info")[-1]["filters"], ["Wild Shape"])
 
     def test_modifier_keys_apply_once_and_never_leak(self):
         cid = self.h.command("perform", actor="charsheet.id-00001", kind="attack", device="T",

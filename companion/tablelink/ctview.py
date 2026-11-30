@@ -50,6 +50,11 @@ def link_record(entry: dict) -> str:
 def entry_view(path: str, entry: dict) -> dict | None:
     friendfoe = str(_v(entry, "friendfoe", "") or "")
     record = link_record(entry)
+    # Polymorphism extension: a character's shapeshifted form has its own CT
+    # entry pointing back to the character; treat it as that character's entry.
+    originator = str(_v(entry, "polymorphism_originator", "") or "")
+    if originator:
+        record = originator
     is_pc = record.startswith("charsheet.")
     friend = friendfoe == "friend" or is_pc
     if not friend and _v(entry, "tokenvis", 1) == 0:
@@ -69,6 +74,7 @@ def entry_view(path: str, entry: dict) -> dict | None:
         "init": _num(entry, "initresult"),
         "status": str(_v(entry, "status", "") or "") or health_status(total, wounds),
         "token": str(_v(entry, "token", "") or ""),
+        "form": bool(originator),
     }
     if friend:
         view["hp"] = {"total": total, "wounds": wounds, "temp": _num(entry, "hptemp")}

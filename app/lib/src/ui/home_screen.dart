@@ -32,6 +32,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int _side = 0;    // wide layout side panel: 0 combat, 1 chat
   StreamSubscription<String>? _errSub;
   StreamSubscription<RollPrompt>? _promptSub;
+  StreamSubscription<String>? _actorSub;
 
   TableLink get link => widget.link;
 
@@ -49,12 +50,17 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() => _actor = p.actor);
       if (p.manual && p.slots.isNotEmpty) showDiceEntry(context, link, p);
     });
+    // Shapeshifting swaps you into your form's sheet.
+    _actorSub = link.newActors.listen((a) {
+      if (mounted && link.formOf(a).isNotEmpty) setState(() => _actor = a);
+    });
   }
 
   @override
   void dispose() {
     _errSub?.cancel();
     _promptSub?.cancel();
+    _actorSub?.cancel();
     _drag.dispose();
     super.dispose();
   }
@@ -161,13 +167,13 @@ class _HomeScreenState extends State<HomeScreen> {
     return AppBar(
       titleSpacing: 8,
       title: link.actors.length < 2
-          ? Text(link.nameOf(a))
+          ? Text(link.labelOf(a))
           : DropdownButtonHideUnderline(
               child: DropdownButton<String>(
                 value: a,
                 isExpanded: true,
                 items: [
-                  for (final x in link.actors) DropdownMenuItem(value: x, child: Text(link.nameOf(x))),
+                  for (final x in link.actors) DropdownMenuItem(value: x, child: Text(link.labelOf(x))),
                 ],
                 onChanged: (v) => setState(() => _actor = v),
               ),

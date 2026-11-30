@@ -25,6 +25,8 @@ Widget buildSheetWidget(SheetCtx ctx, Map<String, dynamic> spec) {
     'skillstring' => SkillStringWidget(ctx: ctx, spec: spec),
     'autoActions' => AutoActionsWidget(ctx: ctx, spec: spec),
     'autoSkills' => AutoSkillsWidget(ctx: ctx, spec: spec),
+    'shapeshift' => ShapeshiftWidget(ctx: ctx, spec: spec),
+    'summon' => SummonWidget(ctx: ctx, spec: spec),
     _ => Text('Unknown widget "${spec['type']}"'),
   };
   return Padding(padding: const EdgeInsets.only(bottom: 16), child: w);

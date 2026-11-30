@@ -310,13 +310,50 @@ function cleanDeviceName(s)
 	return s;
 end
 
+-- The actor's combat tracker entry. While a character is shapeshifted with the
+-- Polymorphism extension, its entry is the form's, which points back to the
+-- character through "polymorphism_originator".
+function getActorCTNode(rActor)
+	local nodeCT = ActorManager.getCTNode(rActor);
+	if nodeCT then
+		return nodeCT;
+	end
+	local sActor = actorPath(rActor);
+	if sActor ~= "" and CombatManager and CombatManager.getCombatantNodes then
+		for _, v in pairs(CombatManager.getCombatantNodes()) do
+			if DB.getValue(v, "polymorphism_originator", "") == sActor then
+				return v;
+			end
+		end
+	end
+	return nil;
+end
+
+-- Forms a character can take with the Polymorphism extension (only when it's
+-- loaded): journals "shape_info" { actor, filters = { "Wild Shape", ... } }.
+-- The forms themselves are on the character (polymorphism.* entries), which
+-- devices already have.
+function cmdShapeInfo(tCmd)
+	if not (PolymorphismManager and PolymorphismManager.buildPolyFilterList) then
+		return false, "the Polymorphism extension isn't loaded";
+	end
+	local rActor = ActorManager.resolveActor(tCmd.actor or "");
+	local nodeChar = rActor and ActorManager.getCreatureNode(rActor);
+	if not nodeChar then
+		return false, "unknown actor";
+	end
+	local bOK, tFilters = pcall(PolymorphismManager.buildPolyFilterList, nodeChar, not ActorManager.isPC(rActor));
+	TableLink.emit({ type = "shape_info", actor = actorPath(rActor), filters = (bOK and type(tFilters) == "table") and tFilters or {} });
+	return true;
+end
+
 -- Sets the actor's combat tracker targets (shown on the map like normal targeting).
 function cmdSetTargets(tCmd)
 	local rActor = ActorManager.resolveActor(tCmd.actor or "");
 	if not rActor then
 		return false, "unknown actor";
 	end
-	local nodeCT = ActorManager.getCTNode(rActor);
+	local nodeCT = TableLinkActions.getActorCTNode(rActor);
 	if not nodeCT then
 		return false, "actor is not in the combat tracker";
 	end
@@ -729,6 +766,34 @@ function registerStandardKinds()
 		local rAction = PowerManager.convertParseAbilityToAction(nodePower, tAbility);
 		PowerManager.performAction(nil, rActor, rAction, nodePower);
 	end, function() return has(PowerManager, "parseNPCPowerDesc") and has(PowerManager, "convertParseAbilityToAction"); end);
+
+	-- Shapeshift with the Polymorphism extension (only when it's loaded): does
+	-- what its "Active" button does, so the extension handles the CT swap, HP and
+	-- reverting. op = "on" (with optional form = DisplayText, filter = spell/feature) or "off".
+	TableLinkActions.registerKind("shapeshift", function(rActor, tCmd)
+		local nodeChar = ActorManager.getCreatureNode(rActor);
+		local nodeCT = TableLinkActions.getActorCTNode(rActor);
+		if not nodeChar or not nodeCT then
+			return false, "add the character to the combat tracker first";
+		end
+		local bOn = tCmd.op ~= "off";
+		if bOn then
+			if (tCmd.filter or "") ~= "" then
+				DB.setValue(nodeChar, "polymorphism_filter", "string", tostring(tCmd.filter));
+			end
+			if (tCmd.form or "") ~= "" then
+				DB.setValue(nodeChar, "polymorphism_selected", "string", tostring(tCmd.form));
+			end
+			if DB.getValue(nodeChar, "polymorphism_selected", "") == "" then
+				return false, "pick a form first";
+			end
+		end
+		PolymorphismManager.ClearInternalFlags();
+		DB.setValue(nodeChar, "polymorphism.active", "number", bOn and 1 or 0);
+		PolymorphismManager.NotifyHostPolymorphismActivated(nodeCT, false, 0, not bOn);
+	end, function()
+		return has(PolymorphismManager, "NotifyHostPolymorphismActivated") and has(PolymorphismManager, "ClearInternalFlags");
+	end);
 
 	-- NPC skill by name and bonus ("Stealth", 6).
 	TableLinkActions.registerKind("npcskill", function(rActor, tCmd)

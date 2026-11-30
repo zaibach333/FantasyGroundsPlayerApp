@@ -34,6 +34,7 @@ class DeviceRegistry:
     def __init__(self, path: Path | None):
         self.path = path
         self.devices: dict[str, Device] = {}
+        self.links: dict[str, str] = {}   # companion key (its NPC record) -> character path
         self.load()
 
     def load(self) -> None:
@@ -41,6 +42,7 @@ class DeviceRegistry:
             return
         try:
             doc = json.loads(self.path.read_text(encoding="utf-8"))
+            self.links = {str(k): str(v) for k, v in (doc.get("companion_links") or {}).items()}
             for d in doc.get("devices", []):
                 dev = Device(id=str(d["id"]), name=str(d.get("name") or "Device"),
                              token=str(d.get("token") or ""), actors=[str(a) for a in d.get("actors", [])])
@@ -52,7 +54,7 @@ class DeviceRegistry:
         if not self.path:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        doc = {"devices": [asdict(d) for d in self.devices.values()]}
+        doc = {"devices": [asdict(d) for d in self.devices.values()], "companion_links": self.links}
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8")
         os.replace(tmp, self.path)
@@ -95,6 +97,13 @@ class DeviceRegistry:
     def forget(self, device_id: str) -> None:
         if self.devices.pop(device_id, None):
             self.save()
+
+    def set_link(self, key: str, character: str | None) -> None:
+        if character:
+            self.links[key] = character
+        else:
+            self.links.pop(key, None)
+        self.save()
 
     def holders(self, actor: str) -> list[str]:
         return [d.name for d in self.devices.values() if actor in d.actors]

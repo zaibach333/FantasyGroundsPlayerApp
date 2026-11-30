@@ -113,6 +113,7 @@ class OutboxReader:
         self.last_seq = 0
         self.wakeups: int | None = None
         self.ruleset = ""
+        self.kinds: list[str] | None = None   # action kinds FGU supports (outbox header)
         self.last_change = 0.0
 
     def poll(self) -> tuple[list[dict], bool]:
@@ -131,6 +132,8 @@ class OutboxReader:
         wakeups = doc.get("wakeups")
         self.wakeups = wakeups if isinstance(wakeups, int) else None
         self.ruleset = str(doc.get("ruleset") or "")
+        if isinstance(doc.get("kinds"), list):
+            self.kinds = [str(k) for k in doc["kinds"]]
         events = [e for e in (doc.get("events") or []) if isinstance(e, dict)]
         resync = False
         if doc.get("session") != self.session:

@@ -60,13 +60,13 @@ jobs:
         include:
           - os: windows-latest
             binary: FGUTableLink-Companion.exe
-            icon: --icon icon.ico
+            icon: icon.ico
           - os: macos-latest          # Apple silicon
             binary: FGUTableLink-Companion-macos-arm64
-            icon: --icon icon.png
+            icon: icon.png
           - os: macos-15-intel        # Intel Macs
             binary: FGUTableLink-Companion-macos-x86_64
-            icon: --icon icon.png
+            icon: icon.png
           - os: ubuntu-22.04          # older glibc so it runs on more distros
             binary: FGUTableLink-Companion-linux-x86_64
             icon: ""
@@ -82,13 +82,18 @@ jobs:
       - name: Build companion executable
         working-directory: companion
         shell: bash
+        # PyInstaller resolves --icon and --add-data relative to --specpath, so
+        # give it absolute paths.
         run: |
           name="${{ matrix.binary }}"
+          root="$GITHUB_WORKSPACE"
+          icon=()
+          if [ -n "${{ matrix.icon }}" ]; then icon=(--icon "$root/companion/${{ matrix.icon }}"); fi
           python -m PyInstaller --noconfirm --clean --onefile --console --name "${name%.exe}" \
-            ${{ matrix.icon }} --add-data "../layouts:layouts" \
-            --distpath ../dist --workpath ../build/pyi --specpath ../build \
+            "${icon[@]}" --add-data "$root/layouts:layouts" \
+            --distpath "$root/dist" --workpath "$root/build/pyi" --specpath "$root/build" \
             tablelink_companion.py
-          ../dist/"$name" --version
+          "$root/dist/$name" --version
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.binary }}

@@ -214,3 +214,74 @@ def test_action_texts_sent_and_refreshed(rig):
     now[0] += 2
     rig.step()
     assert len(all_of(c, "action_texts")) == n + 1
+
+
+def test_shapeshift_gives_the_form_to_the_device(rig):
+    c = claimed(rig, RUVEN)
+    rig.step()
+    assert last(c, "shape_info")["filters"] == ["Wild Shape"]
+    st = cmd(rig, c, 1, type="perform", actor=RUVEN, kind="shapeshift", op="on", form="Wolf (beast)")
+    assert st["state"] == "ok", st
+    form = "combattracker.list.id-00099"
+    assert last(c, "actors")["actors"] == [RUVEN, form]
+    assert last(c, "tree")["path"] == form or any(m["path"] == form for m in all_of(c, "tree"))
+    ct = last(c, "ct")["v"]["entries"]
+    wolf_form = next(e for e in ct if e["path"] == form)
+    assert wolf_form["record"] == RUVEN and wolf_form["form"] is True
+    # the form isn't offered to other players as a companion
+    assert form not in [x["path"] for x in last(c, "characters")["companions"]]
+    # the device can act as the form and target with it
+    st = cmd(rig, c, 2, type="perform", actor=form, kind="npcpower", node=form + ".actions.id-00001", index=1)
+    assert st["state"] == "ok", st
+    st = cmd(rig, c, 3, type="perform", actor=RUVEN, kind="shapeshift", op="off")
+    assert st["state"] == "ok", st
+    assert last(c, "actors")["actors"] == [RUVEN]
+
+
+def test_shapeshift_needs_polymorphism(rig):
+    rig.fake.KINDS = ["attack"]          # FGU without the Polymorphism extension
+    rig.fake.flush()
+    rig.step()
+    assert "shapeshift" not in rig.hub.kinds
+    c = claimed(rig, RUVEN)
+    st = cmd(rig, c, 1, type="perform", actor=RUVEN, kind="shapeshift", op="on", form="Wolf (beast)")
+    assert "Polymorphism" in st["error"]
+
+
+def test_linked_companion_follows_its_character(rig, tmp_path):
+    c = claimed(rig, RUVEN, WOLF)
+    rig.hub.handle(c, {"t": "link_companion", "companion": WOLF, "actor": RUVEN})
+    wolf = next(x for x in last(c, "characters")["companions"] if x["path"] == WOLF)
+    assert wolf["linked_to"] == RUVEN and wolf["linked_name"] == "Ruven"
+    # a fresh login on another device: taking Ruven brings the wolf along
+    rig.hub.release_all(rig.registry.get("dev1"))
+    other = rig.client("dev2", "Tablet 2")
+    rig.hub.handle(other, {"t": "claim", "actor": RUVEN})
+    assert last(other, "actors")["actors"] == [RUVEN, WOLF]
+    st = cmd(rig, other, 1, type="perform", actor=WOLF, kind="npcskill", skill="Stealth", bonus=4)
+    assert st["state"] == "ok"
+    # the link is saved with the companion's NPC record
+    from tablelink.devices import DeviceRegistry
+    assert list(DeviceRegistry(tmp_path / "devices.json").links.values()) == [RUVEN]
+    # unlinking
+    rig.hub.handle(other, {"t": "link_companion", "companion": WOLF, "actor": ""})
+    assert last(other, "actors")["actors"] == [RUVEN]
+
+
+def test_cannot_link_someone_elses_companion(rig):
+    c = claimed(rig, RUVEN)
+    rig.hub.handle(c, {"t": "link_companion", "companion": WOLF, "actor": RUVEN})
+    assert "companion you control" in last(c, "error")["error"]
+
+
+def test_kinds_come_from_the_outbox_header(rig):
+    """The hello event can scroll out of the journal; the header always has the kinds."""
+    c = claimed(rig, RUVEN)
+    rig.hub.kinds = []
+    rig.fake.flush()        # every write carries the kinds
+    rig.step()
+    assert "shapeshift" in rig.hub.kinds
+    status = last(c, "status")
+    assert "shapeshift" in status["kinds"]
+    rig.step()
+    assert last(c, "shape_info")["filters"] == ["Wild Shape"]

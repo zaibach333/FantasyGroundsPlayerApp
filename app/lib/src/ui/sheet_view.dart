@@ -80,6 +80,7 @@ class SheetView extends StatelessWidget {
       length: tabs.length,
       child: Column(children: [
         _Header(ctx: ctx, spec: (pack['header'] as Map<String, dynamic>?) ?? const {}),
+        if (actor.startsWith('combattracker.')) CreatureBanner(link: link, actor: actor),
         TabBar(
           isScrollable: true,
           tabAlignment: TabAlignment.start,
@@ -155,6 +156,67 @@ class _Header extends StatelessWidget {
               Wrap(spacing: 8, runSpacing: 8, children: [for (final s in stats) HeaderStat(ctx: ctx, spec: s)]),
             ],
           ]),
+        ),
+      ]),
+    );
+  }
+}
+
+
+/// Under a creature's header: for a shapeshifted form, whose form it is and a
+/// Revert button; for a companion, which character it belongs to.
+class CreatureBanner extends StatelessWidget {
+  const CreatureBanner({super.key, required this.link, required this.actor});
+  final TableLink link;
+  final String actor;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final owner = link.formOf(actor);
+    if (owner.isNotEmpty) {
+      return Container(
+        width: double.infinity,
+        color: scheme.tertiaryContainer,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Row(children: [
+          Icon(Icons.pets, size: 18, color: scheme.onTertiaryContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text('${link.nameOf(owner)} is shapeshifted into this form',
+                style: TextStyle(color: scheme.onTertiaryContainer, fontWeight: FontWeight.w600)),
+          ),
+          if (link.actors.contains(owner))
+            FilledButton.tonal(onPressed: () => link.shapeshift(owner, on: false), child: const Text('Revert')),
+        ]),
+      );
+    }
+    final info = link.companionInfo(actor);
+    if (info == null) return const SizedBox.shrink();
+    final mine = [for (final a in link.actors) if (a.startsWith('charsheet.')) a];
+    return Container(
+      width: double.infinity,
+      color: scheme.surfaceContainerLow,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+      child: Row(children: [
+        const Icon(Icons.link, size: 18),
+        const SizedBox(width: 8),
+        const Text('Belongs to'),
+        const SizedBox(width: 8),
+        DropdownButton<String>(
+          value: info.linkedTo.isEmpty || mine.contains(info.linkedTo) ? info.linkedTo : null,
+          hint: Text(info.linkedName.isEmpty ? 'Nobody' : info.linkedName),
+          underline: const SizedBox.shrink(),
+          items: [
+            const DropdownMenuItem(value: '', child: Text('Nobody')),
+            for (final a in mine) DropdownMenuItem(value: a, child: Text(link.nameOf(a))),
+          ],
+          onChanged: (v) => link.linkCompanion(actor, v ?? ''),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text('Comes with that character in every fight',
+              style: Theme.of(context).textTheme.bodySmall, overflow: TextOverflow.ellipsis),
         ),
       ]),
     );
