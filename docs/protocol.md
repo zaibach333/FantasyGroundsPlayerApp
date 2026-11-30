@@ -34,6 +34,7 @@ The companion rewrites the whole file atomically on every change, then taps **Sh
 | `take_item` | `actor, source, count` | moves an item (or part of a stack) from `partysheet.treasureparcelitemlist` to the actor's inventory |
 | `actor_actions` | `actor` | journals the rollable abilities parsed from an NPC's text |
 | `action_texts` | `actor` | journals the texts FGU shows next to action buttons (damage dice, attack bonus, save DC) |
+| `shape_info` | `actor` | Polymorphism extension only: journals the spells/features the character can shapeshift with |
 | `rr_list` | | re-announces open prompts |
 | `ping` | | |
 
@@ -48,6 +49,7 @@ Each `perform` `kind` is enabled only when the ruleset has the functions it need
 | `spell` | 3.5E family: `SpellManager.onSpellAction` (one action of a `spellset` spell) |
 | `npcpower` | 5E NPC text: `PowerManager.parseNPCPowerDesc` → `convertParseAbilityToAction` → `PowerManager.performAction`. `index` is the ability's position in the `actor_actions` list |
 | `npcskill` | `ActionSkill.performNPCRoll(skill, bonus)` |
+| `shapeshift` | Polymorphism extension only (`PolymorphismManager` present): `op` on (with `form` = the form's DisplayText, `filter`) or off. Does what its Active button does: sets `polymorphism.active` and calls `NotifyHostPolymorphismActivated`, so the extension swaps the CT entry |
 | `skill`, `save`, `check`, `init`, `death` | `ActionSkill.performPCRoll`/`performRoll`, `ActionSave`, `ActionCheck`/`ActionAbility`, `ActionInit`, `ActionSave.performDeathRoll` |
 | `dice` | `DiceManager.convertStringToDice` + `ActionsManager.performAction` |
 
@@ -83,6 +85,7 @@ The journal keeps the newest 400 events. The companion resyncs (requests a snaps
 | `rr` | `op: open/close, id, actor, desc?, dice?, rolltype?, slots[]? (die per slot), manual?` |
 | `actor_actions` | `actor, powers {power path: [{type, label}]}` |
 | `action_texts` | `actor, texts {node path or path#attack/#damage/#save: text}` |
+| `shape_info` | `actor, filters[]` |
 
 ### `TableLink_snapshot.json` (FGU writes)
 
@@ -115,6 +118,7 @@ Every message is a JSON object with a `t` (type) field.
 | `pair` | `pin` |
 | `claim` / `release` | `actor`: a character (`charsheet.id-…`) or a friendly non-PC combat tracker entry (`combattracker.list.id-…`, a companion) |
 | `image` | `key` (a token value the device can see) |
+| `link_companion` | `companion` (a CT companion the device controls), `actor` (one of its characters, or `""` to unlink) |
 | `cmd` | `id` (device-chosen int), `cmd` (an inbox command without `seq`/`id`/`device`) |
 | `rename`, `resync`, `ping` | |
 
@@ -139,6 +143,12 @@ Every message is a JSON object with a `t` (type) field.
 | `cmd_status` | `id, state: sent/ok/error, error?` |
 
 If a device disconnects and doesn't come back within 60 seconds, the companion frees its characters.
+
+A device's actors (`welcome.actors`, `actors`) are the ones it took, plus:
+- **Shapeshifted forms:** with the Polymorphism extension, a form's CT entry has `polymorphism_originator` = the character. The player CT view marks it `form: true`, with `record` = the character.
+- **Linked companions:** companions linked to its characters, remembered by the companion's NPC record and saved in `devices.json` → `companion_links`.
+
+The companion sends a new `actors` message whenever this set changes.
 
 **What the companion enforces:**
 - A device can only act as, edit, or answer prompts for characters it has claimed.

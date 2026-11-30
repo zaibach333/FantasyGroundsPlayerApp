@@ -103,8 +103,13 @@ return function(encodeJSON, decodeJSON)
 			if n.type == "windowreference" then return n.value[1], n.value[2]; end
 			return n.value;
 		end,
-		setValue = function(v, sType, value)
+		setValue = function(v, sType, value, value4)
 			local sPath = type(v) == "table" and pathOf(v) or v;
+			if value4 ~= nil then
+				-- DB.setValue(node, subpath, type, value)
+				sPath = sPath .. "." .. sType;
+				sType, value = value, value4;
+			end
 			local n = create(sPath, sType);
 			n.value = value;
 			fireUpdateChain(n);
@@ -207,6 +212,7 @@ return function(encodeJSON, decodeJSON)
 		getCreatureNode = function(r) return find(r.sCreatureNode); end,
 		getCTNode = function(r) return r.sCTNode and find(r.sCTNode) or nil; end,
 		getDisplayName = function(r) return r.sName; end,
+		isPC = function(r) return r ~= nil and (r.sCreatureNode or ""):sub(1, 10) == "charsheet."; end,
 	};
 	E.TargetingManager = {
 		getFullTargets = function(rActor)

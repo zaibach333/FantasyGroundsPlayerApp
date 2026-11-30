@@ -1,7 +1,7 @@
 {
   "id": "5e",
   "name": "D&D 5E",
-  "version": 2,
+  "version": 3,
   "rulesets": [
     "5E"
   ],
@@ -55,6 +55,10 @@
       "title": "Actions",
       "icon": "swords",
       "widgets": [
+        {
+          "type": "shapeshift",
+          "title": "Shapeshift"
+        },
         {
           "type": "list",
           "title": "Weapons",
@@ -631,6 +635,10 @@
             "title": "Death Saves",
             "success": "deathsavesuccess",
             "fail": "deathsavefail"
+          },
+          {
+            "type": "summon",
+            "title": "Summon stats"
           }
         ]
       },

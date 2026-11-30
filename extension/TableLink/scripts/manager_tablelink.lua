@@ -67,6 +67,7 @@ function onInit()
 	TableLink.registerCommand("take_item", TableLinkActions.cmdTakeItem);
 	TableLink.registerCommand("actor_actions", TableLinkActions.cmdActorActions);
 	TableLink.registerCommand("action_texts", TableLinkActions.cmdActionTexts);
+	TableLink.registerCommand("shape_info", TableLinkActions.cmdShapeInfo);
 end
 
 function onTabletopInit()
@@ -172,16 +173,30 @@ function endBatch()
 	end
 end
 
+local _sKindsJSON = nil;
+function getKindsJSON()
+	if not _sKindsJSON then
+		local bOK, s = pcall(Utility.encodeJSON, TableLinkActions.getSupportedKinds());
+		_sKindsJSON = (bOK and type(s) == "string" and s ~= "") and s or "[]";
+		if _sKindsJSON == "{}" then
+			_sKindsJSON = "[]";
+		end
+	end
+	return _sKindsJSON;
+end
+
 function flush()
 	if _nBatch > 0 then
 		_bDirty = true;
 		return;
 	end
 	_bDirty = false;
+	-- The supported action kinds go in every write (not just the one-off "hello"
+	-- event, which can scroll out of the journal before a companion reads it).
 	local sOut = string.format(
-		'{"version":%d,"session":"%s","wakeups":%d,"lastseq":%d,"commandseq":%d,"ruleset":"%s","events":[%s]}',
+		'{"version":%d,"session":"%s","wakeups":%d,"lastseq":%d,"commandseq":%d,"ruleset":"%s","kinds":%s,"events":[%s]}',
 		FORMAT_VERSION, _sSession or "", _nWakeups, _nEventSeq, _nLastCmdSeq,
-		(TableLink.getRuleset():gsub('[^%w%s%._%-]', '')), table.concat(_tEventJSON, ","));
+		(TableLink.getRuleset():gsub('[^%w%s%._%-]', '')), TableLink.getKindsJSON(), table.concat(_tEventJSON, ","));
 	local bOK, sErr = pcall(File.saveTextFile, File.getDataFolder() .. OUTBOX_FILE, sOut);
 	if not bOK then
 		TableLink.log("outbox write failed: " .. tostring(sErr));

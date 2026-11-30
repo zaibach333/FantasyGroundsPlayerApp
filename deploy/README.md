@@ -59,6 +59,8 @@ Characters are freed when you leave. Each time you connect you pick your charact
 - **Chat:** the Chat tab shows FGU's chat, with dice results. Messages you type are posted as your character.
 - **Spells:** a spell's **Cast** button spends a spell slot. When more than one slot level has slots left, you pick the level (upcast or ritual).
 - **Companions:** the **+** button also lists friendly creatures in the combat tracker (familiars, pets, summons). Take one to roll its attacks and skills and track its HP.
+- **Ranger companions:** on a companion's sheet, set **Belongs to** to your character. From then on, whoever plays that character automatically gets the companion whenever it's in the combat tracker. The **Summon stats** section (HP tab) can fill the companion's level, modifier, proficiency, attack and DC from your character (5E 2024 Primal Companion and summon spells).
+- **Shapeshifting (needs the Polymorphism extension in FGU):** the GM adds forms to your character in FGU as usual. On the Actions tab, pick a form and tap **Transform**. The app switches to the form's sheet; **Revert** turns you back.
 - **Party loot:** items the GM puts in the Party Sheet's inventory appear under Inventory → Party loot. Tap **Take** to move them to your character.
 - **Advantage and modifiers (5E):** the "Next roll" bar under the top bar has ADV, DIS, +2, +5, -2 and -5. These work like FGU's desktop buttons: what you select applies to your next roll and then clears.
 - **Your own dice:** tap the dice icon on the top bar. While it's filled in, a "Rolling your own dice" strip shows and your rolls ask you to type in your physical dice results. Tap it again to let FGU roll. On a pending roll, **Roll for me** lets FGU roll that one instead.

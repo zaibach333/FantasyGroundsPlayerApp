@@ -37,6 +37,8 @@ All paths are relative to the character record, e.g. `hp.wounds` means `charshee
 | `npcpowers` | a creature's traits/actions with a chip per roll FGU found in the text | `lists[{title, path}]` |
 | `skillstring` | skills written as text ("Perception +3, Stealth +4"), each rollable | `path` |
 | `autoActions` | finds weapons, CoreRPG powers and 3.5E-style spells in any record | `only: weapons/powers/spells` |
+| `shapeshift` | Polymorphism extension: pick a form and Transform / Revert (hidden without the extension) | `title` |
+| `summon` | 5E summon stats on a companion, with "Fill from" its character | `title` |
 | `autoSkills` | finds abilities, saves (`saves.*.total`), initiative and skills (`name` or `label`) | `only: abilities/saves/init/skills` |
 
 `list` takes `filter`: `{field, contains}` and/or `{field, min}` (or a list of them), e.g. Traveller weapons are inventory items whose `type` contains "weapon".
