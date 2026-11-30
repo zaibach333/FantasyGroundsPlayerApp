@@ -1,0 +1,677 @@
+{
+  "id": "5e",
+  "name": "D&D 5E",
+  "version": 2,
+  "rulesets": [
+    "5E"
+  ],
+  "header": {
+    "name": "name",
+    "token": "token",
+    "subtitle": [
+      {
+        "path": "race"
+      },
+      {
+        "path": "classes",
+        "list": "name",
+        "suffix": "level"
+      }
+    ],
+    "stats": [
+      {
+        "label": "AC",
+        "path": "defenses.ac.total"
+      },
+      {
+        "label": "HP",
+        "type": "hp",
+        "total": "hp.total",
+        "wounds": "hp.wounds",
+        "temp": "hp.temporary"
+      },
+      {
+        "label": "Init",
+        "path": "initiative.total",
+        "format": "signed",
+        "action": {
+          "kind": "init"
+        }
+      },
+      {
+        "label": "Speed",
+        "path": "speed.total"
+      },
+      {
+        "label": "Prof",
+        "path": "profbonus",
+        "format": "signed"
+      }
+    ]
+  },
+  "tabs": [
+    {
+      "id": "actions",
+      "title": "Actions",
+      "icon": "swords",
+      "widgets": [
+        {
+          "type": "list",
+          "title": "Weapons",
+          "path": "weaponlist",
+          "sort": "name",
+          "row": {
+            "title": "name",
+            "subtitle": "properties",
+            "buttons": [
+              {
+                "label": "Attack",
+                "icon": "target",
+                "action": {
+                  "kind": "attack",
+                  "node": "{node}"
+                },
+                "drag": true
+              },
+              {
+                "label": "Damage",
+                "icon": "burst",
+                "action": {
+                  "kind": "damage",
+                  "node": "{node}"
+                },
+                "drag": true
+              }
+            ],
+            "counter": {
+              "label": "Ammo",
+              "used": "ammo",
+              "max": "maxammo",
+              "hideIfMaxZero": true
+            }
+          }
+        },
+        {
+          "type": "powers",
+          "title": "Spells & Abilities",
+          "path": "powers",
+          "group": "group",
+          "name": "name",
+          "level": "level",
+          "summary": "shortdescription",
+          "description": "description",
+          "actions": "actions",
+          "actionOrder": "order",
+          "actionKind": "power",
+          "cast": {
+            "slotsPath": "powermeta",
+            "patterns": [
+              "spellslots{n}",
+              "pactmagicslots{n}"
+            ]
+          }
+        },
+        {
+          "type": "slots",
+          "title": "Spell Slots",
+          "path": "powermeta",
+          "groups": [
+            {
+              "label": "Slots",
+              "pattern": "spellslots{n}"
+            },
+            {
+              "label": "Pact",
+              "pattern": "pactmagicslots{n}"
+            }
+          ],
+          "from": 1,
+          "to": 9,
+          "max": "max",
+          "used": "used"
+        }
+      ]
+    },
+    {
+      "id": "skills",
+      "title": "Skills",
+      "icon": "skills",
+      "widgets": [
+        {
+          "type": "abilities",
+          "title": "Abilities",
+          "items": [
+            {
+              "key": "strength",
+              "label": "STR"
+            },
+            {
+              "key": "dexterity",
+              "label": "DEX"
+            },
+            {
+              "key": "constitution",
+              "label": "CON"
+            },
+            {
+              "key": "intelligence",
+              "label": "INT"
+            },
+            {
+              "key": "wisdom",
+              "label": "WIS"
+            },
+            {
+              "key": "charisma",
+              "label": "CHA"
+            }
+          ],
+          "score": "abilities.{key}.score",
+          "bonus": "abilities.{key}.bonus",
+          "save": "abilities.{key}.save",
+          "saveProf": "abilities.{key}.saveprof",
+          "checkAction": {
+            "kind": "check",
+            "stat": "{key}"
+          },
+          "saveAction": {
+            "kind": "save",
+            "stat": "{key}"
+          }
+        },
+        {
+          "type": "list",
+          "title": "Skills",
+          "path": "skilllist",
+          "sort": "name",
+          "row": {
+            "title": "name",
+            "subtitle": "stat",
+            "value": "total",
+            "format": "signed",
+            "prof": "prof",
+            "tap": {
+              "kind": "skill",
+              "node": "{node}"
+            },
+            "drag": true
+          }
+        },
+        {
+          "type": "stats",
+          "title": "Senses",
+          "items": [
+            {
+              "label": "Passive Perception",
+              "path": "perception"
+            },
+            {
+              "label": "Senses",
+              "path": "senses",
+              "text": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "main",
+      "title": "Main",
+      "icon": "person",
+      "widgets": [
+        {
+          "type": "hp",
+          "title": "Hit Points",
+          "total": "hp.total",
+          "wounds": "hp.wounds",
+          "temp": "hp.temporary"
+        },
+        {
+          "type": "deathsaves",
+          "title": "Death Saves",
+          "success": "hp.deathsavesuccess",
+          "fail": "hp.deathsavefail",
+          "action": {
+            "kind": "death"
+          }
+        },
+        {
+          "type": "stats",
+          "title": "Details",
+          "items": [
+            {
+              "label": "Level",
+              "path": "level"
+            },
+            {
+              "label": "XP",
+              "path": "exp",
+              "editable": true
+            },
+            {
+              "label": "Next level",
+              "path": "expneeded"
+            },
+            {
+              "label": "Inspiration",
+              "path": "inspiration",
+              "editable": true
+            },
+            {
+              "label": "Background",
+              "path": "background",
+              "text": true
+            },
+            {
+              "label": "Size",
+              "path": "size",
+              "text": true
+            }
+          ]
+        },
+        {
+          "type": "list",
+          "title": "Classes",
+          "path": "classes",
+          "row": {
+            "title": "name",
+            "subtitle": "specialization",
+            "value": "level",
+            "detail": "hdused",
+            "detailLabel": "Hit dice used",
+            "detailEditable": true
+          }
+        },
+        {
+          "type": "list",
+          "title": "Proficiencies",
+          "path": "proficiencylist",
+          "sort": "name",
+          "compact": true,
+          "row": {
+            "title": "name"
+          }
+        },
+        {
+          "type": "list",
+          "title": "Languages",
+          "path": "languagelist",
+          "sort": "name",
+          "compact": true,
+          "row": {
+            "title": "name"
+          }
+        }
+      ]
+    },
+    {
+      "id": "inventory",
+      "title": "Inventory",
+      "icon": "backpack",
+      "widgets": [
+        {
+          "type": "list",
+          "title": "Coins",
+          "path": "coins",
+          "compact": true,
+          "row": {
+            "title": "name",
+            "value": "amount",
+            "valueEditable": true
+          }
+        },
+        {
+          "type": "list",
+          "title": "Equipment",
+          "path": "inventorylist",
+          "sort": "name",
+          "row": {
+            "title": "name",
+            "subtitle": "type",
+            "value": "count",
+            "valueEditable": true,
+            "carried": "carried",
+            "description": "description"
+          }
+        },
+        {
+          "type": "stats",
+          "title": "Encumbrance",
+          "items": [
+            {
+              "label": "Load",
+              "path": "encumbrance.load"
+            },
+            {
+              "label": "Max",
+              "path": "encumbrance.max"
+            }
+          ]
+        },
+        {
+          "type": "loot",
+          "title": "Party loot"
+        }
+      ]
+    },
+    {
+      "id": "features",
+      "title": "Features",
+      "icon": "star",
+      "widgets": [
+        {
+          "type": "list",
+          "title": "Class Features",
+          "path": "featurelist",
+          "sort": "name",
+          "row": {
+            "title": "name",
+            "description": "text"
+          }
+        },
+        {
+          "type": "list",
+          "title": "Species Traits",
+          "path": "traitlist",
+          "sort": "name",
+          "row": {
+            "title": "name",
+            "description": "text"
+          }
+        },
+        {
+          "type": "list",
+          "title": "Feats",
+          "path": "featlist",
+          "sort": "name",
+          "row": {
+            "title": "name",
+            "description": "text"
+          }
+        }
+      ]
+    },
+    {
+      "id": "notes",
+      "title": "Notes",
+      "icon": "notes",
+      "widgets": [
+        {
+          "type": "field",
+          "title": "Notes",
+          "path": "notes",
+          "multiline": true,
+          "editable": true
+        },
+        {
+          "type": "field",
+          "title": "Appearance",
+          "path": "appearance",
+          "multiline": true,
+          "editable": true
+        },
+        {
+          "type": "field",
+          "title": "Personality",
+          "path": "personalitytraits",
+          "multiline": true,
+          "editable": true
+        },
+        {
+          "type": "field",
+          "title": "Ideals",
+          "path": "ideals",
+          "multiline": true,
+          "editable": true
+        },
+        {
+          "type": "field",
+          "title": "Bonds",
+          "path": "bonds",
+          "multiline": true,
+          "editable": true
+        },
+        {
+          "type": "field",
+          "title": "Flaws",
+          "path": "flaws",
+          "multiline": true,
+          "editable": true
+        }
+      ]
+    },
+    {
+      "id": "dice",
+      "title": "Dice",
+      "icon": "dice",
+      "widgets": [
+        {
+          "type": "dice"
+        }
+      ]
+    }
+  ],
+  "npc": {
+    "name": "5E creature",
+    "header": {
+      "name": "name",
+      "token": "token",
+      "subtitle": [
+        {
+          "path": "size"
+        },
+        {
+          "path": "type"
+        },
+        {
+          "path": "speed"
+        }
+      ],
+      "stats": [
+        {
+          "label": "AC",
+          "path": "ac"
+        },
+        {
+          "label": "HP",
+          "type": "hp",
+          "total": "hptotal",
+          "wounds": "wounds",
+          "temp": "hptemp"
+        },
+        {
+          "label": "Init",
+          "path": "init",
+          "format": "signed",
+          "action": {
+            "kind": "init"
+          }
+        }
+      ]
+    },
+    "tabs": [
+      {
+        "id": "actions",
+        "title": "Actions",
+        "icon": "swords",
+        "widgets": [
+          {
+            "type": "npcpowers",
+            "lists": [
+              {
+                "title": "Traits",
+                "path": "traits"
+              },
+              {
+                "title": "Actions",
+                "path": "actions"
+              },
+              {
+                "title": "Bonus actions",
+                "path": "bonusactions"
+              },
+              {
+                "title": "Reactions",
+                "path": "reactions"
+              },
+              {
+                "title": "Legendary actions",
+                "path": "legendaryactions"
+              },
+              {
+                "title": "Lair actions",
+                "path": "lairactions"
+              },
+              {
+                "title": "Innate spells",
+                "path": "innatespells"
+              },
+              {
+                "title": "Spells",
+                "path": "spells"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "skills",
+        "title": "Skills",
+        "icon": "skills",
+        "widgets": [
+          {
+            "type": "abilities",
+            "title": "Abilities",
+            "items": [
+              {
+                "key": "strength",
+                "label": "STR"
+              },
+              {
+                "key": "dexterity",
+                "label": "DEX"
+              },
+              {
+                "key": "constitution",
+                "label": "CON"
+              },
+              {
+                "key": "intelligence",
+                "label": "INT"
+              },
+              {
+                "key": "wisdom",
+                "label": "WIS"
+              },
+              {
+                "key": "charisma",
+                "label": "CHA"
+              }
+            ],
+            "score": "abilities.{key}.score",
+            "bonus": "abilities.{key}.bonus",
+            "checkAction": {
+              "kind": "check",
+              "stat": "{key}"
+            },
+            "saveAction": {
+              "kind": "save",
+              "stat": "{key}"
+            },
+            "save": "abilities.{key}.bonus"
+          },
+          {
+            "type": "stats",
+            "title": "Saving throws",
+            "items": [
+              {
+                "label": "Saves",
+                "path": "savingthrows",
+                "text": true
+              }
+            ]
+          },
+          {
+            "type": "skillstring",
+            "title": "Skills",
+            "path": "skills"
+          },
+          {
+            "type": "stats",
+            "title": "Senses",
+            "items": [
+              {
+                "label": "Senses",
+                "path": "senses",
+                "text": true
+              },
+              {
+                "label": "Languages",
+                "path": "languages",
+                "text": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "main",
+        "title": "HP",
+        "icon": "person",
+        "widgets": [
+          {
+            "type": "hp",
+            "title": "Hit Points",
+            "total": "hptotal",
+            "wounds": "wounds",
+            "temp": "hptemp"
+          },
+          {
+            "type": "deathsaves",
+            "title": "Death Saves",
+            "success": "deathsavesuccess",
+            "fail": "deathsavefail"
+          }
+        ]
+      },
+      {
+        "id": "dice",
+        "title": "Dice",
+        "icon": "dice",
+        "widgets": [
+          {
+            "type": "dice"
+          }
+        ]
+      }
+    ]
+  },
+  "modifiers": [
+    {
+      "key": "ADV",
+      "label": "ADV",
+      "exclusive": "DIS"
+    },
+    {
+      "key": "DIS",
+      "label": "DIS",
+      "exclusive": "ADV"
+    },
+    {
+      "key": "PLUS2",
+      "label": "+2"
+    },
+    {
+      "key": "PLUS5",
+      "label": "+5"
+    },
+    {
+      "key": "MINUS2",
+      "label": "-2"
+    },
+    {
+      "key": "MINUS5",
+      "label": "-5"
+    }
+  ]
+}

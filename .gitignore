@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Build output (deploy/ holds the shipped builds; only its README is tracked)
+/build/
+/deploy/*/
+
+# Flutter (app/.gitignore covers the rest)
+app/build/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

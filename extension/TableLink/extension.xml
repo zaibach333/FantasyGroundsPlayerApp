@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="iso-8859-1"?>
+<root version="3.0">
+	<properties>
+		<name>Feature: TableLink Player Devices</name>
+		<version>0.1.0</version>
+		<author>zaibach333</author>
+		<description>Lets players at a physical table use phones/tablets (Android, Windows, macOS, Linux) to view their character sheet, the combat tracker and chat, and to make rolls that the host resolves. Requires the TableLink Companion app on the host PC.</description>
+		<loadorder>70</loadorder>
+		<!-- No <ruleset> tags: available in every CoreRPG-based ruleset. Ruleset
+		     specific actions (5E attacks, spells, skills...) are detected by the
+		     functions the ruleset provides, so derived rulesets work too. -->
+	</properties>
+	<announcement text="TableLink player devices - type /tablelink for status" font="emotefont" />
+	<base>
+		<includefile source="xml/manualroll_entry.xml" />
+		<script name="TableLinkExport" file="scripts/tablelink_export.lua" />
+		<script name="TableLinkActions" file="scripts/tablelink_actions.lua" />
+		<script name="TableLinkRR" file="scripts/tablelink_rr.lua" />
+		<script name="TableLink" file="scripts/manager_tablelink.lua" />
+	</base>
+</root>

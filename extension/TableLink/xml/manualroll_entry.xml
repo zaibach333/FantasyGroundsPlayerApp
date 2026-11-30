@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="iso-8859-1"?>
+<!-- Layers onto CoreRPG's manual roll entry (and Requested Rolls' / Pixels'
+     layers, if loaded) so TableLink hears about every entry closing and can
+     clear the matching prompt on the player's device. -->
+<root>
+	<windowclass name="manualroll_entry" merge="join">
+		<script file="scripts/manualroll_entry_tablelink.lua" />
+	</windowclass>
+</root>

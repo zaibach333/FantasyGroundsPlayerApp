@@ -1,0 +1,573 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import 'settings.dart';
+import 'tree.dart';
+
+enum LinkState { disconnected, connecting, needPin, connected }
+
+enum CmdState { sent, ok, error }
+
+class CommandInfo {
+  CommandInfo(this.id, this.label);
+  final int id;
+  final String label;
+  CmdState state = CmdState.sent;
+  String? error;
+}
+
+class CharacterInfo {
+  CharacterInfo(this.path, this.name, this.holders);
+  final String path;
+  final String name;
+  final List<String> holders;
+}
+
+class ChatMessage {
+  ChatMessage(Map<String, dynamic> m)
+      : sender = '${m['sender'] ?? ''}',
+        text = '${m['text'] ?? ''}',
+        mode = '${m['mode'] ?? ''}',
+        font = '${m['font'] ?? ''}',
+        dice = [
+          for (final d in (m['dice'] as List? ?? const []))
+            if (d is Map) (type: '${d['type']}', result: (d['result'] as num?) ?? 0, dropped: d['dropped'] == true)
+        ],
+        mod = m['mod'] as num?,
+        total = m['total'] as num?;
+  final String sender;
+  final String text;
+  final String mode;
+  final String font;
+  final List<({String type, num result, bool dropped})> dice;
+  final num? mod;
+  final num? total;
+}
+
+class RollPrompt {
+  RollPrompt(Map<String, dynamic> m)
+      : id = '${m['id']}',
+        actor = '${m['actor']}',
+        desc = '${m['desc'] ?? ''}',
+        dice = '${m['dice'] ?? ''}',
+        slots = [for (final s in (m['slots'] as List? ?? const [])) '$s'],
+        manual = m['manual'] == true;
+  final String id;
+  final String actor;
+  final String desc;
+  final String dice;
+
+  /// Die types to type results for, in order ("d20", "d6"...). Empty when
+  /// the roll can only be rolled by FGU (e.g. 4d6d1).
+  final List<String> slots;
+
+  /// Opened because this device rolls its own dice (rather than a GM request).
+  final bool manual;
+}
+
+/// A party loot entry on the GM's party sheet.
+class LootItem {
+  LootItem(Map m)
+      : path = '${m['path']}',
+        name = '${m['name']}',
+        count = (m['count'] as num?)?.toInt() ?? 1,
+        type = '${m['type'] ?? ''}';
+  final String path;
+  final String name;
+  final int count;
+  final String type;
+}
+
+/// An image the companion sent (portrait or token).
+class TokenImage {
+  TokenImage(this.bytes);
+  final Uint8List? bytes;  // null: not available
+}
+
+/// The connection to the TableLink Companion and everything it tells us.
+class TableLink extends ChangeNotifier {
+  TableLink(this.settings);
+  final Settings settings;
+
+  LinkState state = LinkState.disconnected;
+  String address = '';
+  String serverName = '';
+  String? lastError;
+  String? pinError;
+  bool fguConnected = false;
+  bool synced = false;
+  String ruleset = '';
+
+  Map<String, dynamic>? layoutPack;     // ruleset-specific pack, if any
+  Map<String, dynamic>? genericPack;
+  List<CharacterInfo> characters = [];
+  List<CharacterInfo> companions = [];   // friendly CT creatures that can be controlled
+  List<String> kinds = [];                // action kinds FGU supports in this ruleset
+  List<LootItem> loot = [];
+  final Map<String, Map<String, List<Map<String, dynamic>>>> actorActions = {};  // NPC abilities
+  final Map<String, TokenImage> images = {};
+  final Map<String, Map<String, String>> actionTexts = {};  // actor -> {node path(#part): FGU's text}
+
+  /// FGU's own text for an action button ("1d8+3", "Melee +5", "Dex DC 13"), or ''.
+  String actionText(String actor, String key) => actionTexts[actor]?[key] ?? '';
+  final Map<String, String> tokens = {};   // actor path -> token key
+  List<String> actors = [];
+  final Map<String, dynamic> trees = {};  // actor path -> tree (keyed by full path below root)
+  Map<String, dynamic> ct = {'round': 0, 'entries': <dynamic>[]};
+  final List<ChatMessage> chat = [];
+  final Map<String, RollPrompt> prompts = {};
+  final Map<int, CommandInfo> commands = {};
+  final Map<String, Set<String>> targets = {};   // actor -> selected CT paths
+
+  /// Desktop modifier keys (ADV, PLUS2...) for the next roll; cleared after it.
+  final Set<String> pendingKeys = {};
+
+  /// The pack's modifier buttons: [{key, label, exclusive?}].
+  List<Map<String, dynamic>> get modifierButtons =>
+      [for (final m in (pack['modifiers'] as List? ?? const [])) if (m is Map<String, dynamic>) m];
+
+  void toggleKey(String key) {
+    if (!pendingKeys.remove(key)) {
+      pendingKeys.add(key);
+      for (final m in modifierButtons) {
+        if (m['key'] == key && m['exclusive'] != null) pendingKeys.remove('${m['exclusive']}');
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Errors from recent commands, for snackbars.
+  final StreamController<String> _errors = StreamController.broadcast();
+  Stream<String> get errors => _errors.stream;
+
+  final StreamController<RollPrompt> _newPrompts = StreamController.broadcast();
+  Stream<RollPrompt> get newPrompts => _newPrompts.stream;
+
+  WebSocket? _ws;
+  int _nextCmd = 1;
+  bool _wantConnected = false;
+  Timer? _retry;
+  int _retryDelay = 1;
+  String _pendingPinName = '';
+
+  Map<String, dynamic> get pack => layoutPack ?? genericPack ?? const {};
+
+  /// True from the first welcome until the user disconnects, including while
+  /// reconnecting, so the table view stays up through Wi-Fi blips.
+  bool get inSession => _wantConnected && _welcomed && state != LinkState.needPin;
+  bool _welcomed = false;
+
+  // ------------------------------------------------------------ lifecycle
+
+  Future<void> connect(String addr, {String? name}) async {
+    _wantConnected = true;
+    _fresh = true;   // a new login starts without characters; auto-reconnects keep them
+    address = addr.contains(':') ? addr : '$addr:8765';
+    if (name != null && name.trim().isNotEmpty) settings.deviceName = name.trim();
+    settings.lastAddress = address;
+    await _open();
+  }
+
+  Future<void> _open() async {
+    _retry?.cancel();
+    _closeSocket();
+    state = LinkState.connecting;
+    lastError = null;
+    notifyListeners();
+    try {
+      final ws = await WebSocket.connect('ws://$address').timeout(const Duration(seconds: 6));
+      ws.pingInterval = const Duration(seconds: 15);
+      _ws = ws;
+      _retryDelay = 1;
+      ws.listen(_onData, onDone: _onClosed, onError: (_) => _onClosed(), cancelOnError: true);
+      _send({
+        't': 'hello',
+        'proto': 1,
+        'device_id': settings.deviceId,
+        'name': deviceName,
+        'token': settings.tokenFor(address),
+        'app': '0.1.0',
+        if (_fresh) 'fresh': true,
+      });
+    } catch (e) {
+      lastError = 'Could not reach $address';
+      _onClosed();
+    }
+  }
+
+  String get deviceName {
+    final n = settings.deviceName;
+    if (n.isNotEmpty) return n;
+    return Platform.isAndroid ? 'Tablet' : Platform.localHostname;
+  }
+
+  void _onClosed() {
+    _ws = null;
+    final wasConnected = state == LinkState.connected;
+    if (state != LinkState.needPin) state = LinkState.disconnected;
+    for (final c in commands.values.where((c) => c.state == CmdState.sent)) {
+      c.state = CmdState.error;
+      c.error = 'Connection lost';
+    }
+    if (wasConnected) lastError = 'Connection lost. Reconnecting…';
+    notifyListeners();
+    if (_wantConnected && state != LinkState.needPin) {
+      _retry?.cancel();
+      _retry = Timer(Duration(seconds: _retryDelay), _open);
+      _retryDelay = (_retryDelay * 2).clamp(1, 15);
+    }
+  }
+
+  bool _fresh = false;
+
+  /// Leaving the table: free this device's characters, then disconnect.
+  void disconnect() {
+    if (state == LinkState.connected) _send({'t': 'release_all'});
+    _wantConnected = false;
+    _welcomed = false;
+    _retry?.cancel();
+    _closeSocket();
+    state = LinkState.disconnected;
+    lastError = null;
+    notifyListeners();
+  }
+
+  void _closeSocket() {
+    final ws = _ws;
+    _ws = null;
+    ws?.close();
+  }
+
+  void forgetPairing() {
+    settings.clearToken(address);
+    disconnect();
+  }
+
+  void submitPin(String pin) {
+    pinError = null;
+    if (_ws == null) {
+      // The socket closed while waiting; reconnect and the server will ask again.
+      _pendingPinName = pin;
+      _open();
+      return;
+    }
+    _send({'t': 'pair', 'pin': pin});
+  }
+
+  /// Tests capture outgoing messages here instead of a socket.
+  @visibleForTesting
+  void Function(Map<String, dynamic> msg)? sendHook;
+
+  bool get _canSend => _ws != null || sendHook != null;
+
+  void _send(Map<String, dynamic> msg) {
+    if (sendHook != null) {
+      sendHook!(msg);
+      return;
+    }
+    final ws = _ws;
+    if (ws == null) return;
+    ws.add(jsonEncode(msg));
+  }
+
+  // ------------------------------------------------------------ incoming
+
+  void _onData(dynamic raw) {
+    if (raw is! String) return;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } catch (_) {
+      return;
+    }
+    if (decoded is! Map<String, dynamic>) return;
+    handleMessage(decoded);
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  void handleMessage(Map<String, dynamic> m) {
+    switch (m['t']) {
+      case 'auth':
+        state = LinkState.needPin;
+        serverName = '${m['server'] ?? serverName}';
+        pinError = m['error'] as String?;
+        if (_pendingPinName.isNotEmpty) {
+          final pin = _pendingPinName;
+          _pendingPinName = '';
+          _send({'t': 'pair', 'pin': pin});
+        }
+      case 'welcome':
+        state = LinkState.connected;
+        _fresh = false;
+        _welcomed = true;
+        lastError = null;
+        pinError = null;
+        final token = m['token'];
+        if (token is String && token.isNotEmpty) settings.setToken(address, token);
+        serverName = '${(m['server'] as Map?)?['name'] ?? ''}';
+        actors = [for (final a in (m['actors'] as List? ?? const [])) '$a'];
+        _applyStatus(m['status']);
+        chat.clear();
+        prompts.clear();
+        _requestedImages.removeWhere((k) => !images.containsKey(k));  // ask again after a reconnect
+      case 'layouts':
+        ruleset = '${m['ruleset'] ?? ''}';
+        layoutPack = m['pack'] as Map<String, dynamic>?;
+        genericPack = m['generic'] as Map<String, dynamic>?;
+      case 'characters':
+        List<CharacterInfo> read(Object? list) => [
+              for (final c in (list as List? ?? const []))
+                if (c is Map)
+                  CharacterInfo('${c['path']}', '${c['name']}', [for (final h in (c['holders'] as List? ?? const [])) '$h'])
+            ];
+        characters = read(m['list']);
+        companions = read(m['companions']);
+        for (final c in [...(m['list'] as List? ?? const []), ...(m['companions'] as List? ?? const [])]) {
+          if (c is Map && '${c['token'] ?? ''}'.isNotEmpty) tokens['${c['path']}'] = '${c['token']}';
+        }
+      case 'loot':
+        loot = [for (final i in (m['items'] as List? ?? const [])) if (i is Map) LootItem(i)];
+      case 'actor_actions':
+        final powers = <String, List<Map<String, dynamic>>>{};
+        final raw = m['powers'];
+        if (raw is Map) {
+          raw.forEach((k, v) {
+            powers['$k'] = [for (final a in (v as List? ?? const [])) if (a is Map<String, dynamic>) a];
+          });
+        }
+        actorActions['${m['actor']}'] = powers;
+      case 'action_texts':
+        final raw = m['texts'];
+        actionTexts['${m['actor']}'] = {
+          if (raw is Map) for (final e in raw.entries) '${e.key}': '${e.value}',
+        };
+      case 'image':
+        final key = '${m['key']}';
+        final data = m['data'];
+        images[key] = TokenImage(data is String ? base64Decode(data) : null);
+      case 'actors':
+        actors = [for (final a in (m['actors'] as List? ?? const [])) '$a'];
+        trees.removeWhere((k, _) => !actors.contains(k));
+      case 'tree':
+        final path = '${m['path']}';
+        final v = normalize(m['v']);
+        if (v is Map<String, dynamic>) {
+          trees[path] = v;
+        } else {
+          trees.remove(path);
+        }
+      case 'patch':
+        for (final op in (m['ops'] as List? ?? const [])) {
+          if (op is Map) _applyOp(op);
+        }
+      case 'ct':
+        final v = m['v'];
+        if (v is Map<String, dynamic>) ct = v;
+      case 'chat':
+        if (m['history'] == true) chat.clear();
+        for (final msg in (m['msgs'] as List? ?? const [])) {
+          if (msg is Map<String, dynamic>) chat.add(ChatMessage(msg));
+        }
+        if (chat.length > 300) chat.removeRange(0, chat.length - 300);
+      case 'rr':
+        if (m['op'] == 'open') {
+          final p = RollPrompt(m);
+          final isNew = !prompts.containsKey(p.id);
+          prompts[p.id] = p;
+          if (isNew) _newPrompts.add(p);
+        } else {
+          prompts.remove('${m['id']}');
+        }
+      case 'cmd_status':
+        final c = commands[(m['id'] as num?)?.toInt()];
+        if (c != null) {
+          final s = m['state'];
+          if (s == 'ok') {
+            c.state = CmdState.ok;
+          } else if (s == 'error') {
+            c.state = CmdState.error;
+            c.error = '${m['error'] ?? 'Failed'}';
+            _errors.add('${c.label}: ${c.error}');
+          }
+        }
+      case 'status':
+        _applyStatus(m);
+      case 'error':
+        _errors.add('${m['error']}');
+    }
+  }
+
+  void _applyStatus(Object? s) {
+    if (s is Map) {
+      fguConnected = s['fgu'] == true;
+      synced = s['synced'] == true;
+      if (s['kinds'] is List) kinds = [for (final k in s['kinds'] as List) '$k'];
+      ruleset = '${s['ruleset'] ?? ruleset}';
+    }
+  }
+
+  void _applyOp(Map op) {
+    final path = '${op['path']}';
+    for (final actor in actors) {
+      if (!isUnder(path, actor)) continue;
+      final tree = trees[actor];
+      if (tree is! Map<String, dynamic>) continue;
+      final rel = path.length > actor.length ? path.substring(actor.length + 1) : '';
+      if (rel.isEmpty) {
+        if (op['op'] == 'del') trees.remove(actor);
+        continue;
+      }
+      if (op['op'] == 'del') {
+        deleteNode(tree, rel);
+      } else {
+        putNode(tree, rel, op['v']);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ actions
+
+  void claim(String actor) => _send({'t': 'claim', 'actor': actor});
+  void release(String actor) => _send({'t': 'release', 'actor': actor});
+
+  int _command(Map<String, dynamic> cmd, String label) {
+    final id = _nextCmd++;
+    final info = CommandInfo(id, label);
+    commands[id] = info;
+    if (commands.length > 50) commands.remove(commands.keys.first);
+    if (!_canSend) {
+      info.state = CmdState.error;
+      info.error = 'Not connected';
+      _errors.add('$label: not connected');
+    } else {
+      _send({'t': 'cmd', 'id': id, 'cmd': cmd});
+    }
+    notifyListeners();
+    return id;
+  }
+
+  /// Runs a sheet action (attack, skill...). [targets]: CT paths, or null for
+  /// the actor's selected targets.
+  int perform(String actor, Map<String, dynamic> action, String label, {List<String>? targets}) {
+    final t = targets ?? targetsOf(actor);
+    final keys = pendingKeys.toList();
+    pendingKeys.clear();
+    return _command({
+      ...action,
+      'type': 'perform',
+      'actor': actor,
+      'targets': t,
+      if (settings.ownDice) 'manual': true,
+      if (keys.isNotEmpty) 'keys': keys,
+    }, keys.isEmpty ? label : '$label (${keys.map(_keyLabel).join(' ')})');
+  }
+
+  String _keyLabel(String key) {
+    for (final m in modifierButtons) {
+      if (m['key'] == key) return '${m['label'] ?? key}';
+    }
+    return key;
+  }
+
+  /// Whether FGU can perform this action kind in the current ruleset (unknown
+  /// before FGU reports its kinds: then assume yes).
+  bool supports(String kind) => kinds.isEmpty || kinds.contains(kind);
+
+  /// Requests an image once; listeners are notified when it arrives.
+  TokenImage? image(String key) {
+    if (key.isEmpty) return null;
+    final have = images[key];
+    if (have != null) return have;
+    if (!_requestedImages.contains(key) && _canSend) {
+      _requestedImages.add(key);
+      _send({'t': 'image', 'key': key});
+    }
+    return null;
+  }
+
+  final Set<String> _requestedImages = {};
+
+  int takeItem(String actor, LootItem item, int count) => _command(
+      {'type': 'take_item', 'actor': actor, 'source': item.path, 'count': count}, 'Take ${item.name}');
+
+  int fillPrompt(RollPrompt p, List<int> values) =>
+      _command({'type': 'rr_fill', 'rr': p.id, 'values': values}, p.desc.isEmpty ? 'Roll' : p.desc);
+
+  void setOwnDice(bool v) {
+    settings.ownDice = v;
+    notifyListeners();
+  }
+
+  /// The actor's current targets: FGU's combat tracker targets when the actor
+  /// is in the CT (so targets set by the GM or on the map show up too),
+  /// otherwise the ones picked on this device.
+  List<String> targetsOf(String actor) {
+    final e = ctEntryFor(actor);
+    if (e != null) return [for (final t in (e['targets'] as List? ?? const [])) '$t'];
+    return (targets[actor] ?? const <String>{}).toList();
+  }
+
+  int setValue(String actor, String path, String vtype, Object value, {String? label}) {
+    final tree = trees[actor];
+    if (tree is Map<String, dynamic> && isUnder(path, actor) && path != actor) {
+      putNode(tree, path.substring(actor.length + 1), [vtype, value]);  // optimistic
+    }
+    return _command({'type': 'set_value', 'actor': actor, 'path': path, 'vtype': vtype, 'value': value},
+        label ?? 'Edit');
+  }
+
+  int say(String? actor, String text, {bool emote = false}) =>
+      _command({'type': 'chat', 'actor': ?actor, 'text': text, if (emote) 'emote': true}, 'Chat');
+
+  int answerPrompt(RollPrompt p) => _command({'type': 'rr_roll', 'rr': p.id}, p.desc.isEmpty ? 'Roll' : p.desc);
+
+  void toggleTarget(String actor, String ctPath) {
+    final list = targetsOf(actor);
+    if (!list.remove(ctPath)) list.add(ctPath);
+    _setTargets(actor, list);
+  }
+
+  void clearTargets(String actor) => _setTargets(actor, []);
+
+  void _setTargets(String actor, List<String> list) {
+    targets[actor] = list.toSet();
+    final e = ctEntryFor(actor);
+    if (e == null) {
+      notifyListeners();  // not in the CT: targets only live on this device
+      return;
+    }
+    e['targets'] = list;  // optimistic; FGU's CT update follows
+    _command({'type': 'set_targets', 'actor': actor, 'targets': list}, 'Target');
+  }
+
+  String nameOf(String path) {
+    for (final c in [...characters, ...companions]) {
+      if (c.path == path) return c.name;
+    }
+    final t = trees[path];
+    final n = valueAt(t, 'name');
+    return n?.toString() ?? path;
+  }
+
+  /// The CT entry linked to an actor (for highlighting "you" and their targets).
+  Map<String, dynamic>? ctEntryFor(String actor) {
+    for (final e in (ct['entries'] as List? ?? const [])) {
+      if (e is Map<String, dynamic> && (e['record'] == actor || e['path'] == actor)) return e;
+    }
+    return null;
+  }
+
+  @override
+  void dispose() {
+    _wantConnected = false;
+    _retry?.cancel();
+    _closeSocket();
+    _errors.close();
+    _newPrompts.close();
+    super.dispose();
+  }
+}
