@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.tablelink" "\0"
-            VALUE "FileDescription", "TableLink" "\0"
+            VALUE "FileDescription", "FGUTableLink" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "tablelink_player" "\0"
+            VALUE "InternalName", "FGUTableLink" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.tablelink. All rights reserved." "\0"
-            VALUE "OriginalFilename", "tablelink_player.exe" "\0"
-            VALUE "ProductName", "TableLink" "\0"
+            VALUE "OriginalFilename", "FGUTableLink.exe" "\0"
+            VALUE "ProductName", "FGUTableLink" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

@@ -1,9 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- LAN connection to the TableLink Companion (WebSocket + UDP discovery). -->
+    <!-- LAN connection to the FGUTableLink Companion (WebSocket + UDP discovery). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <application
-        android:label="TableLink"
+        android:label="FGUTableLink"
         android:usesCleartextTraffic="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">

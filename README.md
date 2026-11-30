@@ -1,53 +1,158 @@
-# TableLink: player devices for Fantasy Grounds Unity
+# FGUTableLink
 
-Players at a physical table use Android tablets/phones (or Windows/macOS/Linux machines) as their character sheet, combat tracker and chat. The GM's Fantasy Grounds Unity resolves every roll.
-
-**Ready-to-use builds and the GM/player guide are in [deploy/](deploy/README.md).**
+**Player devices for Fantasy Grounds Unity at a real table.** The GM runs Fantasy Grounds Unity (FGU) on one computer. Every player uses a phone, tablet or laptop as their character sheet, with the combat tracker and chat beside it. Players tap an attack, skill or spell, or drag it onto a creature in the combat tracker. **The GM's FGU makes every roll**, with all of the ruleset's own modifiers, effects, advantage, targeting and damage. The chat shows it under the character's name, tagged with the device: `[via Sam's tablet]`.
 
 ```
-[Player app (Flutter)] --WebSocket/LAN--> [Companion (Python, GM PC)] --JSON files + Shift nudge--> [TableLink.ext (FGU Lua)]
+ Player app (Android / Windows / macOS / Linux)
+        │  Wi-Fi
+        ▼
+ FGUTableLink-Companion  (GM's computer)  ── files + Shift nudge ──▶  TableLink.ext  (inside FGU)
 ```
 
-| Folder | What |
+## What players can do
+
+- **Character sheet** with all its tabs (5E, Starfinder and Traveller sheets; a generic sheet for any other CoreRPG ruleset), editable: HP, slots, ammo, items, coins, notes, death saves.
+- **Rolls:** attacks, damage, spells and their actions, skills, saves, ability checks, initiative, death saves, free dice. Buttons show what they roll ("Damage 1d8+3 piercing").
+- **Targeting** like FGU: tap creatures in the combat tracker, or drag an action onto one.
+- **Advantage, disadvantage and +2/+5/-2/-5** for the next roll (5E).
+- **Spell casting** that spends the slot level you choose.
+- **Requested Rolls** prompts from the GM, answered on the device.
+- **Your own dice:** type in physical dice results instead of letting FGU roll.
+- **Companions:** take a familiar, pet or summon from the combat tracker and play it too.
+- **Party loot:** take items the GM puts on the party sheet.
+- **Chat** with dice results, posting as your character. Portraits and tokens.
+
+## Download
+
+Get everything from the [latest release](../../releases/latest).
+
+**GM's computer** (the one running FGU): download the Host zip for your system. It holds the companion, the FGU extension and a setup guide.
+
+| System | File | Status |
+|---|---|---|
+| Windows 10/11 | `FGUTableLink-Host-<version>-windows.zip` | Tested |
+| macOS 12+, Apple silicon | `FGUTableLink-Host-<version>-macos-arm64.zip` | **Experimental** |
+| macOS 12+, Intel | `FGUTableLink-Host-<version>-macos-x86_64.zip` | **Experimental** |
+| Linux x86-64 | `FGUTableLink-Host-<version>-linux-x86_64.zip` | **Experimental** |
+
+**Players:**
+
+| Device | File |
 |---|---|
-| `extension/TableLink/` | FGU extension: exports `charsheet`/`combattracker` and chat, runs device actions with targets and a device tag, and forwards Requested Rolls prompts |
-| `extension/tests/` | Lua tests run outside FGU with `lupa` against an in-memory FGU stub |
-| `companion/` | Host service: file link to FGU, Shift nudger (from PixelsFGU), WebSocket server, UDP discovery, device pairing, player-safe CT view, `--fake-fgu` simulator |
-| `layouts/` | Data-driven sheet layouts (`5e.json`, `generic.json`); see [docs/layout-packs.md](docs/layout-packs.md) |
-| `app/` | Flutter player app (Android 7.0+, Windows, macOS, Linux) |
-| `docs/protocol.md` | Every message and file format |
-| `tools/` | `package_ext.py`, `build_deploy.ps1` (Windows: ext, companion .exe, APK, Windows app), `build_deploy.sh` (macOS/Linux builds) |
+| Android 7.0 or newer | `FGUTableLink.apk` |
+| Windows | `FGUTableLink-Windows.zip` |
+| macOS | `FGUTableLink-macOS.zip` |
+| Linux | `FGUTableLink-Linux.tar.gz` |
 
-## Develop
+`SHA256SUMS.txt` lists a checksum for every file, and each release has signed build provenance.
+
+## GM setup
+
+1. Copy `TableLink.ext` into FGU's data folder's `extensions` folder. FGU shows the data folder under Settings. The defaults are `%APPDATA%\SmiteWorks\Fantasy Grounds` (Windows), `~/SmiteWorks/Fantasy Grounds` (macOS) and `~/.smiteworks/fgdata` (Linux).
+2. Tick **Feature: TableLink Player Devices** when loading your campaign.
+3. Run the companion on the same computer and leave it open:
+   - **Windows:** double-click `FGUTableLink-Companion.exe`. If Windows Firewall asks, allow it on **private networks**.
+   - **macOS:**
+     1. In Terminal, in the folder you unzipped, run `xattr -d com.apple.quarantine FGUTableLink-Companion` once. The app isn't notarized.
+     2. Run `./FGUTableLink-Companion`.
+     3. macOS will ask to let Terminal control the computer. Allow it under **System Settings → Privacy & Security → Accessibility**: turn on the app that runs the companion, such as Terminal or iTerm. Without this the Shift nudge can't reach FGU. The companion notices as soon as you allow it, without a restart.
+   - **Linux:** install `xdotool` (e.g. `sudo apt install xdotool`), then run `./FGUTableLink-Companion`. The Shift nudge needs X11; on pure Wayland, tap Shift in FGU yourself after a player acts.
+
+   The companion shows the address devices connect to (e.g. `192.168.1.20:8765`) and the **pairing PIN** for new devices. If FGU's data folder isn't found, pass `--data-dir <folder>`.
+4. Load the campaign. `/tablelink` in FGU's chat shows the status.
+
+**Keep FGU as the active window during play.** FGU's Lua can't open network connections or run timers. So the companion hands actions to FGU through files in its data folder, then briefly taps **Shift** to wake it, and that only reaches FGU while it's the window in front. If FGU is behind another window, actions wait until you click back in. `FGUTableLink-Companion --test-nudge` tries each way of sending Shift and reports which one reaches FGU.
+
+## Player setup
+
+- **Android:** open `FGUTableLink.apk` on the device and allow installing from that source.
+- **Windows:** unzip `FGUTableLink-Windows.zip` and run `FGUTableLink.exe` (keep the other files next to it).
+- **macOS:** unzip, move `FGUTableLink.app` to Applications, then right-click → **Open** the first time (not notarized).
+- **Linux:** unpack `FGUTableLink-Linux.tar.gz` and run `./FGUTableLink`.
+
+Join the GM's Wi-Fi and open the app:
+
+1. Name the device.
+2. Pick the GM's computer from the list, or type the address the companion shows.
+3. Enter the PIN once.
+4. Choose your character.
+
+Characters are freed when a player leaves or the device stays disconnected for 60 seconds.
+
+The full player and GM guide is [deploy/README.md](deploy/README.md). It's also inside every Host zip.
+
+## Rulesets
+
+| Ruleset | Sheet | Notes |
+|---|---|---|
+| D&D 5E | Full | Weapons, spells (cast with slot choice), features, NPC companions, ADV/DIS and modifier buttons, Requested Rolls |
+| Starfinder (SFRPG) | Full | Weapons, spells, skills, saves, stamina/resolve |
+| Traveller (MGT2) | Full | Weapons from inventory, misc actions, skills, characteristics |
+| Any other CoreRPG ruleset | Generic | Finds weapons, powers, spells, abilities, saves and skills by itself; "All data" tab for everything else |
+
+Sheets are JSON layout packs in [layouts/](layouts/). A new ruleset needs no app rebuild; see [docs/layout-packs.md](docs/layout-packs.md).
+
+## Build from source
 
 ```powershell
-python -m venv companion\.venv
+# Windows
+py -m venv companion\.venv
 companion\.venv\Scripts\python -m pip install -r companion\requirements-dev.txt
-companion\.venv\Scripts\python -m pytest extension\tests companion\tests     # Lua + companion tests
-cd app; flutter test; cd ..                                                  # app tests
+companion\.venv\Scripts\python -m pytest extension\tests companion\tests    # Lua (via lupa) + companion tests
+cd app; flutter test; cd ..
 
-# Run against a simulated FGU (demo party, or any campaign's db.xml):
+# Try it without FGU (demo party), then run the app against it
 companion\.venv\Scripts\python companion\tablelink_companion.py --fake-fgu demo --no-pin
-cd app; flutter run -d windows          # or an Android device
+cd app; flutter run -d windows
 
-# Build everything into deploy\
+# Build the extension, companion, APK and Windows app into deploy\
 powershell -ExecutionPolicy Bypass -File tools\build_deploy.ps1
 ```
 
-For a real FGU test, copy `build/TableLink.ext` (from `tools/package_ext.py`) into FGU's `extensions` folder.
+On macOS/Linux, `tools/build_deploy.sh` builds that system's companion and app. `tools/make_icons.py` redraws the icons.
 
-## Status and roadmap
+| Folder | What |
+|---|---|
+| `extension/TableLink/` | FGU extension (Lua): exports the sheet, combat tracker, party sheet and chat; runs device actions |
+| `companion/` | Host service (Python): file link to FGU, Shift nudge, WebSocket server, LAN discovery, pairing |
+| `app/` | Player app (Flutter) |
+| `layouts/` | Sheet layout packs |
+| `docs/` | [protocol.md](docs/protocol.md) (every message and file), [layout-packs.md](docs/layout-packs.md) |
 
-- [x] Read-only sync of the character sheet, combat tracker and chat
-- [x] Rolls: attacks, damage, spells/feature actions, skills, saves, checks, initiative, death saves, free dice; tap with current targets, or drag onto CT targets
-- [x] Editing (HP, temp HP, slots, ammo, counts, coins, carried state, notes, death saves) and chat as the character
-- [x] Requested Rolls prompts on the device
-- [x] Several characters per device (claim with **+**)
-- [x] Spell Cast with slot choice (5E)
-- [x] Take party loot; control companion NPCs from the combat tracker
-- [x] Portraits/tokens (campaign portraits, data-folder tokens, unencrypted modules)
-- [x] Physical dice entry on the device
-- [x] Starfinder pack; generic layout that auto-detects weapons/powers/spells/abilities/saves/skills (3.5E-family actions supported in the extension)
-- [ ] 5E power "use" counters; Pathfinder/3.5E packs; NPC companions in non-5E rulesets (text parsing is 5E only)
+## Releasing
 
-Not yet tested inside a live FGU session. The Lua is written against the CoreRPG/5E sources and tested with stubs, so expect some fixes on the first real run. Typing `/tablelink` in FGU shows its status.
+1. Set the same version in `app/pubspec.yaml`, `companion/tablelink/__init__.py` and `extension/TableLink/extension.xml`. Check with `python tools/check_version.py`.
+2. Commit, then push a tag: `git tag v0.2.0 && git push origin v0.2.0`.
+3. GitHub Actions builds everything and opens a **draft release**:
+   - the companion for Windows, macOS (Apple silicon + Intel) and Linux,
+   - the app for Android, Windows, macOS and Linux,
+   - the extension, Host bundles and checksums.
+
+   Review the draft and publish it. To build without releasing, run the Release workflow by hand from the Actions tab.
+
+**Android signing:** add these repository secrets so every release is signed with the same key:
+- `ANDROID_KEYSTORE_BASE64` (the `.jks` file, base64-encoded)
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+Android only installs an update signed with the same key as the installed app. Without the secrets, each build gets a throwaway key and players must uninstall before updating. To create a key: `keytool -genkey -v -keystore upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload`.
+
+Locally the key lives in `secrets/` (gitignored: `upload.jks`, its passwords in `android-signing.txt`, and a base64 copy for the GitHub secret). `app/android/key.properties` (also gitignored) points local builds at it; without that file, local builds use the debug key.
+
+## Roadmap
+
+- [ ] Ranger companions and other NPCs that belong to a character (beyond friendly combat tracker creatures)
+- [ ] Shapeshifting: support for extensions such as Polymorphism (5E druid Wild Shape and similar)
+- [ ] Pathfinder / 3.5E layout packs
+- [ ] 5E power "use" counters
+
+## Known limitations
+
+- macOS and Linux hosts are experimental. The extension is the same on every platform.
+- FGU must be the active window for device actions to arrive (see GM setup).
+- Tokens from encrypted official modules can't be shown on devices.
+
+## License
+
+See [LICENSE.txt](LICENSE.txt).
