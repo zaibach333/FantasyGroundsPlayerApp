@@ -56,7 +56,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
               children: [
                 Icon(Icons.casino_outlined, size: 56, color: theme.colorScheme.primary),
                 const SizedBox(height: 8),
-                Text('TableLink', textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
+                Text('FGUTableLink', textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
                 Text('Your character sheet, linked to the GM\'s Fantasy Grounds',
                     textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
                 const SizedBox(height: 24),
@@ -77,7 +77,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   if (_found.isEmpty && !_searching)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 8),
-                      child: Text('None found. Make sure the TableLink Companion is running on the GM\'s computer '
+                      child: Text('None found. Make sure FGUTableLink-Companion is running on the GM\'s computer '
                           'and this device is on the same Wi-Fi, or enter the address it shows.'),
                     ),
                   for (final s in _found)
@@ -129,7 +129,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
           Text('Pair with ${link.serverName.isEmpty ? link.address : link.serverName}',
               style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
-          const Text('Enter the PIN shown in the TableLink Companion window on the GM\'s computer. '
+          const Text('Enter the PIN shown in the FGUTableLink-Companion window on the GM\'s computer. '
               'You only need to do this once.'),
           const SizedBox(height: 12),
           TextField(

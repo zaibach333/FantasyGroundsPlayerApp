@@ -1,0 +1,265 @@
+name: Release
+
+# Push a tag like v0.2.0 to build everything from that exact commit:
+#   - the FGU extension (TableLink.ext)
+#   - the companion for Windows, macOS (Apple silicon + Intel) and Linux
+#   - the player app for Android, Windows, macOS and Linux
+# then attach checksums and signed build provenance to a DRAFT release.
+# Review the draft on GitHub, then publish it by hand.
+#
+# Optional Android signing secrets (otherwise each build is signed with a
+# throwaway debug key, and Android will refuse to update over it):
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:      # build without releasing (artifacts only)
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: "3.47.0"
+  PYTHON_VERSION: "3.14"
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install -r companion/requirements-dev.txt
+      - name: Tag matches source versions
+        if: startsWith(github.ref, 'refs/tags/')
+        run: python tools/check_version.py "${{ github.ref_name }}"
+      - name: Extension and companion tests
+        run: python -m pytest extension/tests companion/tests -q
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: App analyze and tests
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+  companion:
+    name: Companion (${{ matrix.binary }})
+    needs: tests
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-latest
+            binary: FGUTableLink-Companion.exe
+            icon: --icon icon.ico
+          - os: macos-latest          # Apple silicon
+            binary: FGUTableLink-Companion-macos-arm64
+            icon: --icon icon.png
+          - os: macos-15-intel        # Intel Macs
+            binary: FGUTableLink-Companion-macos-x86_64
+            icon: --icon icon.png
+          - os: ubuntu-22.04          # older glibc so it runs on more distros
+            binary: FGUTableLink-Companion-linux-x86_64
+            icon: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install -r companion/requirements-dev.txt
+      - name: Build companion executable
+        working-directory: companion
+        shell: bash
+        run: |
+          name="${{ matrix.binary }}"
+          python -m PyInstaller --noconfirm --clean --onefile --console --name "${name%.exe}" \
+            ${{ matrix.icon }} --add-data "../layouts:layouts" \
+            --distpath ../dist --workpath ../build/pyi --specpath ../build \
+            tablelink_companion.py
+          ../dist/"$name" --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.binary }}
+          path: dist/${{ matrix.binary }}
+          if-no-files-found: error
+
+  app-android:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Release signing key (optional)
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > app/android/upload.jks
+            printf 'storeFile=upload.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > app/android/key.properties
+            echo "Signing with the release key."
+          else
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: the APK is signed with a debug key."
+          fi
+      - name: Build APK
+        working-directory: app
+        run: |
+          flutter build apk --release
+          mkdir -p ../dist
+          cp build/app/outputs/flutter-apk/app-release.apk ../dist/FGUTableLink.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FGUTableLink.apk
+          path: dist/FGUTableLink.apk
+          if-no-files-found: error
+
+  app-windows:
+    needs: tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Build Windows app
+        working-directory: app
+        shell: pwsh
+        run: |
+          flutter build windows --release
+          New-Item -ItemType Directory -Force ../dist | Out-Null
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath ../dist/FGUTableLink-Windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FGUTableLink-Windows.zip
+          path: dist/FGUTableLink-Windows.zip
+          if-no-files-found: error
+
+  app-macos:
+    needs: tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Build macOS app (universal)
+        working-directory: app
+        run: |
+          flutter build macos --release
+          mkdir -p ../dist
+          cd build/macos/Build/Products/Release
+          ditto -c -k --keepParent FGUTableLink.app "$GITHUB_WORKSPACE/dist/FGUTableLink-macOS.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FGUTableLink-macOS.zip
+          path: dist/FGUTableLink-macOS.zip
+          if-no-files-found: error
+
+  app-linux:
+    needs: tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Linux build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Build Linux app
+        working-directory: app
+        run: |
+          flutter build linux --release
+          mkdir -p ../dist
+          tar -C build/linux/x64/release/bundle -czf ../dist/FGUTableLink-Linux.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FGUTableLink-Linux.tar.gz
+          path: dist/FGUTableLink-Linux.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: [companion, app-android, app-windows, app-macos, app-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # create the draft release
+      id-token: write       # sign the provenance attestation
+      attestations: write   # store the attestation
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Collect builds
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Package extension
+        run: |
+          python tools/package_ext.py
+          cp build/TableLink.ext dist/
+      - name: Host bundles, checksums and release notes
+        run: python tools/make_release.py "${{ github.ref_name }}" "${{ github.repository }}"
+      - name: Attest build provenance
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/FGUTableLink*
+            dist/TableLink.ext
+      - name: Keep the builds (manual runs)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: FGUTableLink-all
+          path: dist/
+      - name: Create draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --draft --verify-tag --title "FGUTableLink $TAG" \
+            --notes-file dist/release-notes.md \
+            dist/FGUTableLink* dist/TableLink.ext dist/SHA256SUMS.txt

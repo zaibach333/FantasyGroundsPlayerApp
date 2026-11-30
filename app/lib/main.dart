@@ -55,7 +55,7 @@ class _TableLinkAppState extends State<TableLinkApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'TableLink',
+      title: 'FGUTableLink',
       debugShowCheckedModeBanner: false,
       theme: _theme(Brightness.light),
       darkTheme: _theme(Brightness.dark),

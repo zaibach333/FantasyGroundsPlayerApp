@@ -6,6 +6,7 @@ __pycache__/
 
 # Build output (deploy/ holds the shipped builds; only its README is tracked)
 /build/
+/dist/
 /deploy/*/
 
 # Flutter (app/.gitignore covers the rest)
@@ -16,3 +17,6 @@ app/build/
 Thumbs.db
 .vscode/
 .idea/
+
+# Android release signing key and passwords: never commit (back this folder up somewhere safe)
+/secrets/

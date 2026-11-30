@@ -1,8 +1,8 @@
-"""TableLink Companion: run this on the PC that hosts Fantasy Grounds.
+"""FGUTableLink-Companion: run this on the PC that hosts Fantasy Grounds.
 
-    TableLink-Companion                    normal use (finds FGU's data folder)
-    TableLink-Companion --fake-fgu demo    try the app without Fantasy Grounds
-    TableLink-Companion --test-nudge       check that the Shift nudge reaches FGU
+    FGUTableLink-Companion                    normal use (finds FGU's data folder)
+    FGUTableLink-Companion --fake-fgu demo    try the app without Fantasy Grounds
+    FGUTableLink-Companion --test-nudge       check that the Shift nudge reaches FGU
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ def load_layouts() -> dict[str, dict]:
 
 
 def parse_args(argv=None):
-    p = argparse.ArgumentParser(description="TableLink Companion: player devices for Fantasy Grounds Unity.")
+    p = argparse.ArgumentParser(description="FGUTableLink-Companion: player devices for Fantasy Grounds Unity.")
     p.add_argument("--data-dir", type=Path, help="FGU data folder (default: found automatically)")
     p.add_argument("--port", type=int, default=8765, help="WebSocket port for devices (default 8765)")
     p.add_argument("--name", default=None, help="Name devices see when searching (default: this PC's name)")
@@ -76,7 +76,7 @@ def parse_args(argv=None):
     p.add_argument("--test-nudge", action="store_true", help="Check that the Shift nudge reaches FGU, then exit")
     p.add_argument("--forget-devices", action="store_true", help="Unpair all devices, then exit")
     p.add_argument("-v", "--verbose", action="store_true")
-    p.add_argument("--version", action="version", version=f"TableLink Companion {__version__}")
+    p.add_argument("--version", action="version", version=f"FGUTableLink-Companion {__version__}")
     return p.parse_args(argv)
 
 
@@ -138,7 +138,7 @@ async def main_async(args) -> int:
     hub = Hub(inbox, outbox, registry, layouts, pin=pin, server_name=name, images=images)
     inbox.heartbeat()
 
-    print(f"\nTableLink Companion {__version__}  -  '{name}'")
+    print(f"\nFGUTableLink-Companion {__version__}  -  '{name}'")
     print(f"  FGU data folder : {data_dir}")
     addrs = ", ".join(f"{a}:{args.port}" for a in local_addresses()) or f"(this PC):{args.port}"
     print(f"  Devices connect : {addrs}")

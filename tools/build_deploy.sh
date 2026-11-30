@@ -32,18 +32,18 @@ mkdir -p "$DEPLOY/extension" "$DEPLOY/companion" "$DEPLOY/app"
 cp "$ROOT/build/TableLink.ext" "$DEPLOY/extension/TableLink.ext"
 
 (cd "$ROOT/companion" && "$PY" -m PyInstaller --noconfirm --clean --onefile --console \
-  --name "TableLink-Companion-$OS" --add-data "$ROOT/layouts:layouts" --icon "$ROOT/companion/icon.png" \
+  --name "FGUTableLink-Companion-$OS" --add-data "$ROOT/layouts:layouts" --icon "$ROOT/companion/icon.png" \
   --distpath "$ROOT/build/dist" --workpath "$ROOT/build/pyi" --specpath "$ROOT/build" tablelink_companion.py)
-cp "$ROOT/build/dist/TableLink-Companion-$OS" "$DEPLOY/companion/"
+cp "$ROOT/build/dist/FGUTableLink-Companion-$OS" "$DEPLOY/companion/"
 
 if [ $SKIP_APP -eq 0 ]; then
   cd "$ROOT/app"
   flutter build "$OS" --release
   if [ "$OS" = macos ]; then
     APP="$(ls -d build/macos/Build/Products/Release/*.app | head -1)"
-    (cd "$(dirname "$APP")" && ditto -c -k --keepParent "$(basename "$APP")" "$DEPLOY/app/TableLink-$OSNAME.zip")
+    (cd "$(dirname "$APP")" && ditto -c -k --keepParent "$(basename "$APP")" "$DEPLOY/app/FGUTableLink-$OSNAME.zip")
   else
-    tar -C build/linux/x64/release/bundle -czf "$DEPLOY/app/TableLink-$OSNAME.tar.gz" .
+    tar -C build/linux/x64/release/bundle -czf "$DEPLOY/app/FGUTableLink-$OSNAME.tar.gz" .
   fi
 fi
 echo "Done:"; find "$DEPLOY" -type f | sort

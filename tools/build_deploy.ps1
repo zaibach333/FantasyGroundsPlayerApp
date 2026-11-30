@@ -4,9 +4,9 @@
 #
 # Produces:
 #   deploy\extension\TableLink.ext               FGU extension (any OS)
-#   deploy\companion\TableLink-Companion.exe     host companion for Windows
-#   deploy\app\TableLink.apk                     Android app (Android 7.0+)
-#   deploy\app\TableLink-Windows.zip             Windows desktop app
+#   deploy\companion\FGUTableLink-Companion.exe  host companion for Windows
+#   deploy\app\FGUTableLink.apk                  Android app (Android 7.0+)
+#   deploy\app\FGUTableLink-Windows.zip          Windows desktop app
 # The macOS and Linux companion/app builds are made on those systems with
 # tools/build_deploy.sh, which adds them to the same deploy folder.
 param([switch]$SkipTests, [switch]$SkipApp)
@@ -36,8 +36,8 @@ if (-not $SkipTests) {
 }
 
 # The companion can't be replaced while it's running from deploy\.
-$running = Get-Process -Name "TableLink-Companion" -ErrorAction SilentlyContinue
-if ($running) { throw "Close the TableLink Companion window first (it is running from deploy\companion), then run this again." }
+$running = Get-Process -Name "FGUTableLink-Companion", "TableLink-Companion" -ErrorAction SilentlyContinue
+if ($running) { throw "Close the FGUTableLink-Companion window first (it is running from deploy\companion), then run this again." }
 
 # deploy\ keeps only its README plus fresh builds.
 foreach ($d in "extension", "companion", "app") {
@@ -53,25 +53,25 @@ Copy-Item (Join-Path $root "build\TableLink.ext") (Join-Path $deploy "extension\
 Step "Companion (Windows)"
 Push-Location (Join-Path $root "companion")
 try {
-    & $py -m PyInstaller --noconfirm --clean --onefile --console --name TableLink-Companion `
+    & $py -m PyInstaller --noconfirm --clean --onefile --console --name FGUTableLink-Companion `
         --icon (Join-Path $root "companion\icon.ico") `
         --add-data "$(Join-Path $root 'layouts');layouts" `
         --distpath (Join-Path $root "build\dist") --workpath (Join-Path $root "build\pyi") --specpath (Join-Path $root "build") `
         tablelink_companion.py
     Check "PyInstaller"
 } finally { Pop-Location }
-Copy-Item (Join-Path $root "build\dist\TableLink-Companion.exe") (Join-Path $deploy "companion\TableLink-Companion.exe") -Force
+Copy-Item (Join-Path $root "build\dist\FGUTableLink-Companion.exe") (Join-Path $deploy "companion\FGUTableLink-Companion.exe") -Force
 
 if (-not $SkipApp) {
     Push-Location (Join-Path $root "app")
     try {
         Step "Android app"
         & $flutter build apk --release; Check "flutter build apk"
-        Copy-Item "build\app\outputs\flutter-apk\app-release.apk" (Join-Path $deploy "app\TableLink.apk") -Force
+        Copy-Item "build\app\outputs\flutter-apk\app-release.apk" (Join-Path $deploy "app\FGUTableLink.apk") -Force
 
         Step "Windows app"
         & $flutter build windows --release; Check "flutter build windows"
-        $zip = Join-Path $deploy "app\TableLink-Windows.zip"
+        $zip = Join-Path $deploy "app\FGUTableLink-Windows.zip"
         if (Test-Path $zip) { Remove-Item $zip -Force }
         Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath $zip
     } finally { Pop-Location }
