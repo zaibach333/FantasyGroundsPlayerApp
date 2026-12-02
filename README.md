@@ -21,6 +21,8 @@
 - **Companions:** take a familiar, pet or summon from the combat tracker, and link it to your character so it comes along in every fight (ranger companions, with their summon stats).
 - **Shapeshifting** with the [Polymorphism](https://forge.fantasygrounds.com/) extension (druid Wild Shape, Polymorph...): transform, play the form, revert.
 - **Party loot:** take items the GM puts on the party sheet.
+- **Library:** browse what the GM shares, like FGU's own player library: items, spells, classes, subclasses, species, feats, backgrounds, plus shared story entries, NPCs and notes, in any ruleset. Add shared items (and spells in 5E) to your character.
+- **Limited uses (5E):** tick off Action Surge, Channel Divinity, Ki and so on.
 - **Chat** with dice results, posting as your character. Portraits and tokens.
 
 ## Download
@@ -146,7 +148,8 @@ Locally the key lives in `secrets/` (gitignored: `upload.jks`, its passwords in 
 - [x] Ranger companions: companions linked to a character, summon stats
 - [x] Shapeshifting via the Polymorphism extension (only when it's loaded)
 - [ ] Pathfinder / 3.5E layout packs
-- [ ] 5E power "use" counters
+- [x] 5E power "use" counters
+- [x] Library of shared records, with "Add to character" for items and spells
 
 ## Known limitations
 

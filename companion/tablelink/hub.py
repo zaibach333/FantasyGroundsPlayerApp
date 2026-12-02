@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import itertools
 import logging
+import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -19,6 +20,7 @@ from .ctview import ct_view, link_record, visible_ct_paths
 from .devices import Device, DeviceRegistry
 from .fgu_link import CommandInbox, OutboxReader
 from .images import ImageResolver
+from .library import LibraryCache, links_in, pictures_in
 from .state import Store, is_leaf, split, under
 
 log = logging.getLogger("tablelink")
@@ -28,11 +30,27 @@ SYNC_ROOTS = ["charsheet", "combattracker"]          # needed before devices can
 REQUEST_ROOTS = ["charsheet", "combattracker", "partysheet"]
 LOOT_PATH = "partysheet.treasureparcelitemlist"
 CHAT_HISTORY = 200
+HANDOUTS_KEPT = 20
 COMMAND_TIMEOUT = 20.0
 RESYNC_RETRY = 5.0
 RELEASE_AFTER_DISCONNECT = 60.0   # free a device's characters if it doesn't come back
 FORWARDED_KINDS = {"attack", "damage", "power", "skill", "save", "check", "init", "death", "dice",
                    "cast", "npcpower", "npcskill", "spell", "miscaction", "shapeshift"}
+
+
+VIA_RE = re.compile(r"\[via ([^\[\]]+)\]\s*$")
+
+
+def clean_device_name(name: str) -> str:
+    """Like the extension's cleanDeviceName: no brackets or newlines, 40 chars."""
+    s = re.sub(r"[\[\]\r\n]", "", str(name or "device"))[:40]
+    return s or "device"
+
+
+def roll_tag(text: str) -> str:
+    """The device a roll came from: "Stealth ... [via Tablet 1]" -> "Tablet 1"."""
+    m = VIA_RE.search(text)
+    return m.group(1) if m else ""
 
 
 class Client:
@@ -116,6 +134,13 @@ class Hub:
         self.action_texts: dict[str, dict] = {}   # actor -> {node path(#part): text}
         self.shape_info: dict[str, list] = {}     # character -> Polymorphism filters
         self._texts_due: dict[str, float] = {}    # actor -> when to ask FGU for fresh texts
+        self.library = LibraryCache(outbox.path.parent)
+        self._library_waiters: set[Client] = set()
+        self._record_waiters: dict[str, set[Client]] = {}
+        self._record_cmds: dict[str, str] = {}      # library_record command id -> path
+        self._followable: dict[Client, set[str]] = {}   # records a device may open via links it was shown
+        self._record_pictures: dict[Client, set[str]] = {}   # images in records a device was shown
+        self.handouts: deque[dict] = deque(maxlen=HANDOUTS_KEPT)   # records/pictures the GM shared
 
     # ------------------------------------------------------------------ FGU side
 
@@ -197,6 +222,12 @@ class Hub:
                 self.on_action_texts(ev)
             elif etype == "shape_info":
                 self.on_shape_info(ev)
+            elif etype == "library":
+                self.on_library_index(ev)
+            elif etype == "library_record":
+                self.on_library_record(ev)
+            elif etype == "handout":
+                self.on_handout(ev)
             elif etype == "hello":
                 self.ruleset = str(ev.get("ruleset") or self.ruleset)
                 if ev.get("kinds"):
@@ -245,14 +276,37 @@ class Hub:
         self.refresh_actor_sets()
         return True
 
+    def tag_for(self, dev: Device) -> str:
+        """The name FGU tags this device's rolls with ("[via NAME]"); made
+        unique when two devices share a name, so results go to the right one."""
+        name = clean_device_name(dev.name)
+        if any(d.id != dev.id and clean_device_name(d.name) == name for d in self.registry.devices.values()):
+            name = clean_device_name(f"{dev.name[:33]} ({dev.id[:4]})")
+        return name
+
+    def for_client(self, c: Client, msg: dict) -> dict:
+        """A chat message as this device sees it: "mine" when its own roll."""
+        tag = roll_tag(str(msg.get("text") or ""))
+        if tag and c.device and tag == self.tag_for(c.device):
+            return {**msg, "mine": True}
+        return msg
+
     def on_chat(self, msg: dict) -> None:
         if msg.get("secret"):
             return
         self.chat.append(msg)
         for c in self.authed_clients():
-            c.send({"t": "chat", "msgs": [msg]})
+            c.send({"t": "chat", "msgs": [self.for_client(c, msg)]})
 
     def on_ack(self, ev: dict) -> None:
+        path = self._record_cmds.pop(str(ev.get("id")), None)
+        if path is not None and not ev.get("ok"):
+            # FGU wouldn't show it to players (not shared, or a GM-only module).
+            self.library.record_requests.pop(path, None)
+            for c in self._record_waiters.pop(path, set()):
+                if c in self.clients and c.authed:
+                    c.send({"t": "library_record", "path": path, "missing": True})
+            return
         p = self.pending.pop(str(ev.get("id")), None)
         if not p:
             return
@@ -493,6 +547,9 @@ class Hub:
         for e in (self._ct_last or ct_view(self.store))["entries"]:
             if e.get("token"):
                 tokens.add(e["token"])
+        for h in self.handouts:          # pictures the GM shared with everyone
+            if h.get("picture"):
+                tokens.add(h["picture"])
         return tokens
 
     # ------------------------------------------------------------------ device side
@@ -503,6 +560,8 @@ class Hub:
     def disconnect(self, c: Client) -> None:
         if c in self.clients:
             self.clients.remove(c)
+        self._followable.pop(c, None)
+        self._record_pictures.pop(c, None)
         if c.device and c.device.actors and not any(o.device is c.device for o in self.authed_clients()):
             self._release_at[c.device.id] = self.clock() + RELEASE_AFTER_DISCONNECT
         for cid, p in list(self.pending.items()):
@@ -529,6 +588,7 @@ class Hub:
             "rename": self.on_rename, "resync": self.on_resync, "image": self.on_image,
             "release_all": lambda c, m: self.release_all(c.device),
             "link_companion": self.on_link_companion,
+            "library": self.on_library, "library_record": self.on_library_get,
             "ping": lambda c, m: c.send({"t": "pong"}),
         }.get(t)
         if handler:
@@ -596,7 +656,8 @@ class Hub:
         c.send({"t": "characters", **self.characters()})
         c.send({"t": "ct", "v": self._ct_last or ct_view(self.store)})
         c.send({"t": "loot", "items": self.loot()})
-        c.send({"t": "chat", "msgs": list(self.chat), "history": True})
+        c.send({"t": "chat", "msgs": [self.for_client(c, m) for m in self.chat], "history": True})
+        c.send({"t": "handouts", "list": list(self.handouts)})
         for actor in c.last_actors:
             self.actor_added(c, actor)
         self.update_device_summary()
@@ -651,11 +712,117 @@ class Hub:
         self.broadcast_characters(force=True)
         self.refresh_actor_sets()
 
+    # ------------------------------------------------------------------ library
+
+    def on_library(self, c: Client, msg: dict) -> None:
+        """A device opened the library (or pulled to refresh): send what we have,
+        and ask FGU for a fresh index if ours is old."""
+        now = self.clock()
+        if self.library.index is not None:
+            c.send({"t": "library", **self.library.index})
+        if self.library.index_fresh(now) and not msg.get("refresh"):
+            return
+        self._library_waiters.add(c)
+        if self.synced and self.library.should_request_index(now):
+            self.library.index_requested_at = now
+            self.send_fgu({"type": "library_index"})
+
+    def on_library_index(self, ev: dict) -> None:
+        if not self.library.load_index(ev, self.clock()):
+            return
+        waiters, self._library_waiters = self._library_waiters, set()
+        for c in waiters:
+            if c in self.clients and c.authed:
+                c.send({"t": "library", **self.library.index})
+
+    def linked_from_sheet(self, c: Client, path: str) -> bool:
+        """One of the device's own sheets links (windowreference) to this path,
+        or to the record it is part of (a class's features)."""
+        base, _, module = path.partition("@")
+
+        def within(target: str) -> bool:
+            t_base, _, t_module = target.partition("@")
+            return bool(t_base) and t_module == module and (base == t_base or base.startswith(t_base + "."))
+
+        def walk(node: Any) -> bool:
+            if is_leaf(node):
+                return (node[0] == "windowreference" and isinstance(node[1], list)
+                        and len(node[1]) == 2 and isinstance(node[1][1], str) and within(node[1][1]))
+            if isinstance(node, dict):
+                return any(walk(v) for v in node.values())
+            return False
+        return any(walk(self.store.get(a)) for a in c.last_actors)
+
+    def on_handout(self, ev: dict) -> None:
+        """The GM shared a record or picture with players: tell every device."""
+        path = str(ev.get("path") or "")
+        if not path or split(path)[0] in ("charsheet", "combattracker", "partysheet"):
+            return
+        h = {"path": path, "name": str(ev.get("name") or "Handout"), "rtype": str(ev.get("rtype") or ""),
+             "picture": str(ev.get("picture") or ""), "time": round(self.clock())}
+        for old in list(self.handouts):
+            if old["path"] == path:
+                self.handouts.remove(old)
+        self.handouts.append(h)
+        self.library.records.pop(path, None)     # it may have changed since we cached it
+        for c in self.authed_clients():
+            c.send({"t": "handout", **h})
+
+    def on_library_get(self, c: Client, msg: dict) -> None:
+        path = str(msg.get("path") or "")
+        # A record players can see in the library, or one their sheet links
+        # to (FGU still checks it's shared or from an allowed module).
+        own = any(path == a or under(path, a) for a in c.last_actors)
+        shared = any(path == h["path"] or under(path.partition("@")[0], h["path"].partition("@")[0])
+                     and path.partition("@")[2] == h["path"].partition("@")[2] for h in self.handouts)
+        followed = path in self._followable.get(c, ())
+        if own or not (self.library.covers(path) or shared or followed or self.linked_from_sheet(c, path)):
+            c.send({"t": "library_record", "path": path, "missing": True})
+            return
+        now = self.clock()
+        cached = self.library.cached_record(path, now)
+        if cached is not None:
+            self.send_record(c, path, cached)
+            return
+        self._record_waiters.setdefault(path, set()).add(c)
+        if self.library.should_request_record(path, now):
+            self.library.record_requests[path] = now
+            cmd = {"type": "library_record", "path": path}
+            self.send_fgu(cmd)
+            self._record_cmds[cmd["id"]] = path
+
+    def on_library_record(self, ev: dict) -> None:
+        got = self.library.load_record(ev, self.clock())
+        if not got:
+            return
+        path, value = got
+        for c in self._record_waiters.pop(path, set()):
+            if c in self.clients and c.authed:
+                self.send_record(c, path, value)
+
+    def send_record(self, c: Client, path: str, value: dict) -> None:
+        """Sends a record, and lets the device follow the links in it (as a
+        player can click through rules in FGU; FGU still checks each one)."""
+        c.send({"t": "library_record", "path": path, "v": value})
+        pics = self._record_pictures.setdefault(c, set())
+        pics |= pictures_in(value)
+        if len(pics) > 2000:
+            pics.clear()
+            pics |= pictures_in(value)
+        links = {x for x in links_in(value, path) if split(x)[0] not in ("charsheet", "combattracker", "partysheet")}
+        known = self._followable.setdefault(c, set())
+        known |= links
+        if len(known) > 5000:
+            known.clear()
+            known |= links
+
     def on_image(self, c: Client, msg: dict) -> None:
         key = str(msg.get("key") or "")
         reply: dict[str, Any] = {"t": "image", "key": key}
         found = None
-        if self.images and key in self.visible_tokens(c.device):
+        allowed = (key in self.visible_tokens(c.device) or key in self._record_pictures.get(c, ())
+                   or any(key in pictures_in(self.store.get(a)) for a in c.last_actors))
+        if self.images and allowed:
             found = self.images.get(key)
         if found:
             data, mime = found
@@ -672,7 +839,7 @@ class Hub:
         ctype = cmd.get("type")
         actors = self.actors_of(c.device)
         actor = str(cmd.get("actor") or "")
-        if ctype in ("perform", "set_targets", "take_item") or (ctype == "chat" and actor):
+        if ctype in ("perform", "set_targets", "take_item", "library_add") or (ctype == "chat" and actor):
             if actor not in actors:
                 return "You don't control that character."
         visible = visible_ct_paths(self._ct_last or ct_view(self.store))
@@ -719,6 +886,14 @@ class Hub:
                 if (not isinstance(values, list) or len(values) != len(prompt["slots"])
                         or not all(isinstance(v, int) and not isinstance(v, bool) for v in values)):
                     return "Enter one result for each die."
+        elif ctype == "library_add":
+            if not actor.startswith("charsheet."):
+                return "Only characters can take things from the library."
+            if not self.library.addable(str(cmd.get("source") or "")):
+                return "That can't be added to a character."
+            group = cmd.get("group")
+            if group is not None and (not isinstance(group, str) or len(group) > 100):
+                return "Bad spell group."
         elif ctype == "take_item":
             source = str(cmd.get("source") or "")
             if split(source)[:2] != split(LOOT_PATH) or len(split(source)) != 3 or not isinstance(self.store.get(source), dict):
@@ -747,7 +922,7 @@ class Hub:
             return
         server_id = f"d{next(self._ids)}"
         cmd["id"] = server_id
-        cmd["device"] = c.device.name
+        cmd["device"] = self.tag_for(c.device)
         self.pending[server_id] = PendingCommand(c, client_id, created=self.clock())
         self.inbox.send(cmd)
         c.send({"t": "cmd_status", "id": client_id, "state": "sent"})

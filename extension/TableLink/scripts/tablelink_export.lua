@@ -268,14 +268,44 @@ function rememberMessageDice(rMessage)
 	end
 end
 
+-- Rulesets can edit a message's text between creating it and sending it
+-- (CoreRPG's d20 damage/heal handler strips " [MOD:...]" and " [MULT:...]"),
+-- so compare texts without those parts.
+local function normalizeRollText(s)
+	s = tostring(s or ""):gsub("%s*%[MOD:[^%]]*%]", ""):gsub("%s*%[MULT:[^%]]*%]", "");
+	return s;
+end
+
+local function firstTag(s)
+	return tostring(s or ""):match("^%s*(%[[^%]]*%])") or "";
+end
+
+local function viaTag(s)
+	return tostring(s or ""):match("(%[via [^%]]*%])%s*$") or "";
+end
+
 local function takeRememberedDice(msg)
 	local sSender = tostring(msg.sender or "");
-	local sText = tostring(msg.text or "");
+	local sText = normalizeRollText(msg.text);
+	-- Same text (allowing for the edits above, or one being cut short)...
 	for i = #_tRecentDice, 1, -1 do
 		local t = _tRecentDice[i];
-		if t.sender == sSender and (sText:sub(1, #t.text) == t.text or t.text:sub(1, #sText) == sText) then
+		local sMine = normalizeRollText(t.text);
+		if t.sender == sSender and (sText:sub(1, #sMine) == sMine or sMine:sub(1, #sText) == sText) then
 			table.remove(_tRecentDice, i);
 			return t;
+		end
+	end
+	-- ...or the latest roll by the same sender with the same roll type and
+	-- device tag ("[HEAL] ... [via Tablet 1]").
+	local sTag, sVia = firstTag(sText), viaTag(sText);
+	if sTag ~= "" then
+		for i = #_tRecentDice, 1, -1 do
+			local t = _tRecentDice[i];
+			if t.sender == sSender and firstTag(t.text) == sTag and viaTag(t.text) == sVia then
+				table.remove(_tRecentDice, i);
+				return t;
+			end
 		end
 	end
 	return nil;

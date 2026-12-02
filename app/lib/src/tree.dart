@@ -98,3 +98,81 @@ Map<String, dynamic> fillTemplate(
       e.key: e.value is String ? sub(e.value as String) : e.value
   };
 }
+
+/// Roots of the live data: links into these are the character's own records
+/// (e.g. a weapon's link to its inventory item), not library records.
+const _liveRoots = ['charsheet', 'combattracker', 'partysheet'];
+
+/// The record a `windowreference` leaf points to, if it's a library record.
+String? libraryTarget(Object? leaf) {
+  if (leafType(leaf) != 'windowreference') return null;
+  final v = leafValue(leaf);
+  if (v is! List || v.length != 2) return null;
+  final path = '${v[1]}';
+  if (path.isEmpty || !path.contains('.')) return null;
+  final root = path.split('.').first.split('@').first;
+  if (_liveRoots.contains(root)) return null;
+  return path;
+}
+
+/// Where a link on [actor]'s sheet leads: a record inside the actor's own
+/// data (a weapon's inventory item), or a library record. Links to other
+/// characters, the combat tracker or the party sheet aren't followed.
+String? recordLinkTarget(Object? leaf, String actor) {
+  if (leafType(leaf) == 'windowreference') {
+    final v = leafValue(leaf);
+    if (v is List && v.length == 2) {
+      final path = '${v[1]}';
+      if (path != actor && isUnder(path, actor)) return path;
+    }
+  }
+  return libraryTarget(leaf);
+}
+
+/// A row's link: `shortcut` or `link` first, then any other link field.
+String? recordLinkOf(Object? item, String actor) {
+  final children = childrenOf(item);
+  for (final k in const ['shortcut', 'link']) {
+    final t = recordLinkTarget(children[k], actor);
+    if (t != null) return t;
+  }
+  for (final e in children.entries) {
+    final t = recordLinkTarget(e.value, actor);
+    if (t != null) return t;
+  }
+  return null;
+}
+
+/// What a player sees of an item: unidentified items only show their
+/// unidentified name and notes (as in FGU).
+bool isUnidentified(Object? item) => (numAt(item, 'isidentified') ?? 1) == 0;
+
+String playerNameOf(Object? item, [String key = 'name']) {
+  if (key == 'name' && isUnidentified(item)) {
+    final n = textAt(item, 'nonid_name');
+    return n.isEmpty ? 'Unidentified item' : n;
+  }
+  return textAt(item, key);
+}
+
+/// FGU links in formatted text can be relative to the record the text is in:
+/// "..features.x@Module" inside "reference.class.envoy@Module" means
+/// "reference.class.envoy.features.x@Module". Each dot after the first goes
+/// up one level from the text field. Absolute paths are returned unchanged.
+String resolveRecordLink(String link, String basePath) {
+  if (!link.startsWith('.') || basePath.isEmpty) return link;
+  final linkAt = link.indexOf('@');
+  final baseAt = basePath.indexOf('@');
+  final linkBody = linkAt < 0 ? link : link.substring(0, linkAt);
+  final module = linkAt >= 0 ? link.substring(linkAt) : (baseAt >= 0 ? basePath.substring(baseAt) : '');
+  final baseBody = baseAt < 0 ? basePath : basePath.substring(0, baseAt);
+  final dots = RegExp(r'^\.+').firstMatch(linkBody)!.group(0)!.length;
+  final rest = linkBody.substring(dots);
+  // Start at the text field inside the record, then go up (dots - 1) levels.
+  final parts = [...baseBody.split('.'), '<field>'];
+  for (var i = 1; i < dots && parts.isNotEmpty; i++) {
+    parts.removeLast();
+  }
+  parts.remove('<field>');
+  return [...parts, if (rest.isNotEmpty) rest].join('.') + module;
+}

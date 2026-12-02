@@ -21,7 +21,8 @@
     "stats": [
       {
         "label": "AC",
-        "path": "defenses.ac.total"
+        "path": "defenses.ac.total",
+        "details": "defenses.ac"
       },
       {
         "label": "HP",
@@ -36,7 +37,8 @@
         "format": "signed",
         "action": {
           "kind": "init"
-        }
+        },
+        "details": "initiative"
       },
       {
         "label": "Speed",
@@ -107,6 +109,11 @@
           "actions": "actions",
           "actionOrder": "order",
           "actionKind": "power",
+          "uses": {
+            "groupsPath": "powergroup",
+            "max": "prepared",
+            "spent": "cast"
+          },
           "cast": {
             "slotsPath": "powermeta",
             "patterns": [
@@ -335,7 +342,8 @@
             "value": "count",
             "valueEditable": true,
             "carried": "carried",
-            "description": "description"
+            "description": "description",
+            "details": true
           }
         },
         {
@@ -680,6 +688,74 @@
     {
       "key": "MINUS5",
       "label": "-5"
+    }
+  ],
+  "details": [
+    {
+      "match": "skilllist.*",
+      "parts": [
+        {
+          "ability": "stat"
+        },
+        {
+          "label": "Proficiency",
+          "path": "prof",
+          "times": "profbonus"
+        },
+        {
+          "label": "Misc",
+          "path": "misc"
+        }
+      ],
+      "rules": {
+        "type": "skill"
+      },
+      "otherHint": "Jack of All Trades, effects, items..."
+    },
+    {
+      "match": "initiative",
+      "parts": [
+        {
+          "label": "Dexterity",
+          "abs": "abilities.dexterity.bonus"
+        },
+        {
+          "label": "Misc",
+          "path": "misc"
+        },
+        {
+          "label": "Temporary",
+          "path": "temporary"
+        }
+      ],
+      "rules": false
+    },
+    {
+      "match": "defenses.ac",
+      "rules": false,
+      "parts": [
+        {
+          "label": "Base",
+          "value": 10
+        },
+        {
+          "label": "Armor",
+          "path": "armor"
+        },
+        {
+          "label": "Shield",
+          "path": "shield"
+        },
+        {
+          "label": "Misc",
+          "path": "misc"
+        },
+        {
+          "label": "Temporary",
+          "path": "temporary"
+        }
+      ],
+      "otherHint": "Dexterity (limited by armor), Unarmored Defense, effects..."
     }
   ]
 }

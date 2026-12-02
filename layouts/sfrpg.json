@@ -39,11 +39,13 @@
       },
       {
         "label": "EAC",
-        "path": "ac.totals.eac"
+        "path": "ac.totals.eac",
+        "details": "ac.sources.eac"
       },
       {
         "label": "KAC",
-        "path": "ac.totals.kac"
+        "path": "ac.totals.kac",
+        "details": "ac.sources.kac"
       },
       {
         "label": "Init",
@@ -51,7 +53,8 @@
         "format": "signed",
         "action": {
           "kind": "init"
-        }
+        },
+        "details": "initiative"
       },
       {
         "label": "Speed",
@@ -279,7 +282,8 @@
             "value": "count",
             "valueEditable": true,
             "carried": "carried",
-            "description": "description"
+            "description": "description",
+            "details": true
           }
         },
         {
@@ -471,5 +475,157 @@
         ]
       }
     ]
-  }
+  },
+  "details": [
+    {
+      "match": "skilllist.*",
+      "parts": [
+        {
+          "label": "Ranks",
+          "path": "ranks"
+        },
+        {
+          "ability": "statname"
+        },
+        {
+          "label": "Enhancement",
+          "path": "enhancementmod"
+        },
+        {
+          "label": "Insight",
+          "path": "insightmod"
+        },
+        {
+          "label": "Luck",
+          "path": "luckmod"
+        },
+        {
+          "label": "Divine",
+          "path": "divinemod"
+        },
+        {
+          "label": "Misc",
+          "path": "misc"
+        },
+        {
+          "label": "Misc",
+          "path": "miscmod"
+        }
+      ],
+      "rules": {
+        "type": "skill"
+      },
+      "otherHint": "Class skill bonus (+3 with at least 1 rank), armor check penalty, effects..."
+    },
+    {
+      "match": "saves.*",
+      "parts": [
+        {
+          "label": "Base",
+          "path": "base"
+        },
+        {
+          "ability": "ability"
+        },
+        {
+          "label": "Misc",
+          "path": "misc"
+        },
+        {
+          "label": "Temporary",
+          "path": "temporary"
+        }
+      ],
+      "rules": false
+    },
+    {
+      "match": "initiative",
+      "parts": [
+        {
+          "ability": "ability"
+        },
+        {
+          "label": "Misc",
+          "path": "misc"
+        },
+        {
+          "label": "Temporary",
+          "path": "temporary"
+        }
+      ],
+      "rules": false
+    },
+    {
+      "match": "ac.sources.*",
+      "totalPath": "ac.totals.{name}",
+      "rules": false,
+      "parts": [
+        {
+          "label": "Base",
+          "value": 10
+        },
+        {
+          "label": "Armor",
+          "path": "armor"
+        },
+        {
+          "ability": "ability"
+        },
+        {
+          "label": "Dodge",
+          "path": "dodge"
+        },
+        {
+          "label": "Deflection",
+          "path": "deflection"
+        },
+        {
+          "label": "Natural armor",
+          "path": "naturalarmor"
+        },
+        {
+          "label": "Shield",
+          "path": "shield"
+        },
+        {
+          "label": "Size",
+          "path": "size"
+        },
+        {
+          "label": "Misc",
+          "path": "misc"
+        },
+        {
+          "label": "Temporary",
+          "path": "temporary"
+        }
+      ],
+      "otherHint": "Armor's max Dex bonus, effects..."
+    },
+    {
+      "match": "attackbonus.*",
+      "rules": false,
+      "parts": [
+        {
+          "label": "Base attack bonus",
+          "abs": "attackbonus.base"
+        },
+        {
+          "ability": "ability"
+        },
+        {
+          "label": "Size",
+          "path": "size"
+        },
+        {
+          "label": "Misc",
+          "path": "misc"
+        },
+        {
+          "label": "Temporary",
+          "path": "temporary"
+        }
+      ]
+    }
+  ]
 }

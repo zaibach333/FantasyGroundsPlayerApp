@@ -51,15 +51,35 @@ return function(encodeJSON, decodeJSON)
 		end
 	end
 
-	local function find(sPath)
-		if type(sPath) == "table" then return sPath; end
-		if sPath == nil or sPath == "" then return nil; end
+	local function findExact(sPath)
 		local n = root;
 		for part in sPath:gmatch("[^%.]+") do
 			n = n.children[part];
 			if not n then return nil; end
 		end
 		return n;
+	end
+
+	-- Module records are stored as "type.id-1@Module" here; FGU writes a node
+	-- inside one as "type.id-1.sub.id-2@Module", so move the suffix to find it.
+	local function find(sPath)
+		if type(sPath) == "table" then return sPath; end
+		if sPath == nil or sPath == "" then return nil; end
+		local n = findExact(sPath);
+		if n then return n; end
+		local sBase, sModule = sPath:match("^([^@]+)(@[^%.]+)$");
+		if not sBase then return nil; end
+		local tParts = {};
+		for part in sBase:gmatch("[^%.]+") do table.insert(tParts, part); end
+		for i = 2, #tParts - 1 do
+			local tTry = {};
+			for j, part in ipairs(tParts) do
+				table.insert(tTry, (j == i) and (part .. sModule) or part);
+			end
+			n = findExact(table.concat(tTry, "."));
+			if n then return n; end
+		end
+		return nil;
 	end
 
 	local function create(sPath, sType)
@@ -141,6 +161,21 @@ return function(encodeJSON, decodeJSON)
 			return s;
 		end,
 		getName = function(v) local n = find(v); return n and n.name; end,
+		getParent = function(v) local n = find(v); return n and n.parent ~= root and n.parent or nil; end,
+		-- Module records are named "id-1@Module" in this stub.
+		getModule = function(v)
+			local n = find(v);
+			return n and (pathOf(n):match("@([^%.]+)") or "") or "";
+		end,
+		isPublic = function(v) local n = find(v); return n ~= nil and n.public == true; end,
+		setPublic = function(v, b) local n = find(v); if n then n.public = b; end end,
+		getChildrenGlobal = function(v)
+			local n = find(v);
+			local t = {};
+			if n then for _, c in pairs(n.children) do table.insert(t, c); end end
+			table.sort(t, function(x, y) return x.name < y.name; end);
+			return t;
+		end,
 		-- getChild(node, "...") style: n dots go up n-1 levels; otherwise a child path.
 		getChild = function(v, sub)
 			local n = find(v);
@@ -168,7 +203,12 @@ return function(encodeJSON, decodeJSON)
 			for _, fn in ipairs(T.receive) do fn(copy); end
 		end,
 	};
-	E.Input = { addEventHandler = function() end };
+	E.Input = {
+		addEventHandler = function() end,
+		isShiftPressed = function() return T.shift == true; end,
+		isControlPressed = function() return T.control == true; end,
+		isAltPressed = function() return false; end,
+	};
 	E.Utility = { encodeJSON = encodeJSON, decodeJSON = decodeJSON };
 	E.StringManager = { trim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")); end };
 	E.ChatManager = {
@@ -362,7 +402,33 @@ return function(encodeJSON, decodeJSON)
 		E.DB.setValue(sPath .. ".used", "number", nUsed + 1);
 		return true;
 	end;
+	-- Sharing (CoreRPG): the window share button toggles sharing; pictures are sent.
+	E.WindowManager = { getOuterWindowDatabaseNode = function(w) return w.node; end };
+	E.WindowMenuManager = {
+		performMenuShare = function(c)
+			local n = c.window.node;
+			E.DB.setPublic(n, not E.DB.isPublic(n));
+		end,
+	};
+	E.PictureManager = { sendPictureShare = function(n) T.pictureShared = pathOf(n); end };
+	E.Module = {
+		getModuleInfo = function(s) return T.modules and T.modules[s] or nil; end,
+	};
+	E.LibraryData = {
+		getMappings = function(s)
+			local t = { item = { "item" }, spell = { "spell" }, class = { "class" }, npc = { "npc" },
+				story = { "encounter" }, secret = { "secret" }, charsheet = { "charsheet" }, image = { "image" } };
+			return t[s] or {};
+		end,
+		getRecordTypes = function()
+			return { "charsheet", "class", "image", "item", "npc", "secret", "spell", "story" };
+		end,
+		isHidden = function(s) return s == "secret"; end,
+	};
 	E.PowerManager = {
+		addPower = function(sClass, nodeSource, nodeChar, sGroup)
+			T.addedPower = { class = sClass, source = pathOf(nodeSource), char = pathOf(nodeChar), group = sGroup };
+		end,
 		performPCPowerAction = function() end,
 		evalAction = function(_, _, rAction) rAction.savemod = 13; end,
 		getSaveActionData = function(nodeAction)

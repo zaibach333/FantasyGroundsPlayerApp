@@ -70,7 +70,8 @@ if (-not $SkipApp) {
         Copy-Item "build\app\outputs\flutter-apk\app-release.apk" (Join-Path $deploy "app\FGUTableLink.apk") -Force
 
         Step "Windows app"
-        & $flutter build windows --release; Check "flutter build windows"
+        # Full icon font on desktop: the trimmed one can be left stale between builds (icons go missing).
+        & $flutter build windows --release --no-tree-shake-icons; Check "flutter build windows"
         $zip = Join-Path $deploy "app\FGUTableLink-Windows.zip"
         if (Test-Path $zip) { Remove-Item $zip -Force }
         Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath $zip

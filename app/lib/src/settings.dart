@@ -35,6 +35,14 @@ class Settings {
   bool get ownDice => _prefs.getBool('ownDice') ?? false;
   set ownDice(bool v) => _prefs.setBool('ownDice', v);
 
+  /// Buzz when it's your turn, and a light tick when a roll is sent (Android).
+  bool get vibrate => _prefs.getBool('vibrate') ?? true;
+  set vibrate(bool v) => _prefs.setBool('vibrate', v);
+
+  /// Dice shadows tumble across the screen when a roll is sent.
+  bool get diceShadows => _prefs.getBool('diceShadows') ?? true;
+  set diceShadows(bool v) => _prefs.setBool('diceShadows', v);
+
   bool get darkMode => _prefs.getBool('darkMode') ?? true;
   set darkMode(bool v) => _prefs.setBool('darkMode', v);
 

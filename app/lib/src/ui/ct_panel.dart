@@ -4,6 +4,7 @@ import '../connection.dart';
 import '../format.dart';
 import 'drag.dart';
 import 'extra_widgets.dart';
+import 'rules_screens.dart';
 
 /// The combat tracker as players see it. Tap an entry to target it; drop an
 /// action from the sheet on an entry to use it against that entry.
@@ -133,9 +134,24 @@ class _CTRow extends StatelessWidget {
                       if (targeted) ...[const SizedBox(width: 6), Icon(Icons.gps_fixed, size: 16, color: scheme.error)],
                     ]),
                     if (effects.isNotEmpty)
-                      Wrap(spacing: 4, children: [
+                      Wrap(spacing: 4, runSpacing: 2, children: [
                         for (final e in effects)
-                          Text(e, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                          Tooltip(
+                            message: 'What does this do?',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(4),
+                              onTap: () => openEffect(context, link, e),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+                                child: Text(e,
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        color: scheme.onSurfaceVariant,
+                                        decoration: TextDecoration.underline,
+                                        decorationStyle: TextDecorationStyle.dotted)),
+                              ),
+                            ),
+                          ),
                       ]),
                   ]),
                 ),

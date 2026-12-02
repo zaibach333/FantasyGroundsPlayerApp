@@ -285,3 +285,33 @@ def test_kinds_come_from_the_outbox_header(rig):
     assert "shapeshift" in status["kinds"]
     rig.step()
     assert last(c, "shape_info")["filters"] == ["Wild Shape"]
+
+
+def test_kinds_written_as_an_object_by_older_extensions(tmp_path):
+    """FGU's JSON encoder turns a bare Lua list into {"1": ..., "2": ...}."""
+    from tablelink.fgu_link import OUTBOX_FILENAME, OutboxReader
+    (tmp_path / OUTBOX_FILENAME).write_text(
+        '{"version":1,"session":"s","wakeups":0,"lastseq":0,"commandseq":0,"ruleset":"SFRPG",'
+        '"kinds":{"2":"check","1":"attack","10":"spell"},"events":[]}', encoding="utf-8")
+    reader = OutboxReader(tmp_path)
+    reader.poll()
+    assert reader.kinds == ["attack", "check", "spell"]
+
+
+def test_own_rolls_are_marked_mine(rig):
+    """Each device is told which chat results are its own rolls (for the result overlay)."""
+    c = claimed(rig, RUVEN)
+    other = rig.client("dev2", "Tablet 2")
+    cmd(rig, c, 1, type="perform", actor=RUVEN, kind="skill", node=RUVEN + ".skilllist.id-00001")
+    mine = [m for m in all_of(c, "chat") for m in m["msgs"] if "[via Tablet 1]" in m["text"]]
+    theirs = [m for m in all_of(other, "chat") for m in m["msgs"] if "[via Tablet 1]" in m["text"]]
+    assert mine and all(m.get("mine") for m in mine)
+    assert theirs and not any(m.get("mine") for m in theirs)
+
+
+def test_same_named_devices_get_distinct_roll_tags(rig):
+    from tablelink.hub import roll_tag
+    a = claimed(rig, RUVEN)
+    b = rig.client("dev2", "Tablet 1")          # same name as the first device
+    assert rig.hub.tag_for(a.device) != rig.hub.tag_for(b.device)
+    assert roll_tag("[SKILL] Stealth [via Tablet 1 (dev2)]") == "Tablet 1 (dev2)"

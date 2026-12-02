@@ -19,6 +19,7 @@ GLOBAL_SCRIPTS = [
     ("TableLinkExport", "tablelink_export.lua"),
     ("TableLinkActions", "tablelink_actions.lua"),
     ("TableLinkRR", "tablelink_rr.lua"),
+    ("TableLinkLibrary", "tablelink_library.lua"),
     ("TableLink", "manager_tablelink.lua"),
 ]
 OUTBOX = "C:/FG/TableLink_outbox.json"
@@ -196,6 +197,30 @@ class ExportTests(unittest.TestCase):
         msg = h.events("chat")[-1]["msg"]
         self.assertEqual((msg.get("total"), msg.get("mod")), (18, 3))
         self.assertNotIn("fields", msg)
+
+    def test_chat_dice_found_when_the_ruleset_edits_the_text(self):
+        """5E's damage/heal handler strips " [MOD:...]" after creating the message."""
+        h = self.h
+        h.T.stripDice = True
+        h.E.TableLinkExport.rememberMessageDice(h._to_lua({
+            "sender": "Thalia", "text": "[HEAL] Cure Wounds [MOD: 3] [via PaulsPhone]",
+            "dice": [{"type": "d8", "result": 6}], "diemodifier": 3}))
+        h.E.Comm.deliverChatMessage(h._to_lua({
+            "sender": "Thalia", "text": "[HEAL] Cure Wounds [via PaulsPhone]",
+            "dice": [{"type": "d8", "result": 6}], "diemodifier": 3}))
+        msg = h.events("chat")[-1]["msg"]
+        self.assertEqual((msg.get("total"), msg.get("dice")), (9, [{"type": "d8", "result": 6}]))
+
+    def test_chat_dice_fallback_same_roll_type_and_device(self):
+        h = self.h
+        h.T.stripDice = True
+        h.E.TableLinkExport.rememberMessageDice(h._to_lua({
+            "sender": "Thalia", "text": "[DAMAGE] Mace [TYPE: bludgeoning (1d6+2=6)] [via PaulsPhone]",
+            "dice": [{"type": "d6", "result": 4}], "diemodifier": 2}))
+        h.E.Comm.deliverChatMessage(h._to_lua({
+            "sender": "Thalia", "text": "[DAMAGE] Mace [TYPE: bludgeoning (1d6+2=6)] [RESISTED] [via PaulsPhone]",
+            "dice": [{"type": "d6", "result": 4}], "diemodifier": 2}))
+        self.assertEqual(h.events("chat")[-1]["msg"].get("total"), 6)
 
     def test_chat_dice_in_other_shapes(self):
         # keyed (non-list) dice table, coloured die names, "value" instead of "result"
@@ -594,6 +619,198 @@ class RequestedRollTests(unittest.TestCase):
         ev = self.request()
         self.h.command("rr_list")
         self.assertEqual(self.h.events("rr")[-1]["id"], ev["id"])
+
+
+class ModifierKeyTests(unittest.TestCase):
+    """The companion's wake-up key must not reach FGU's rolls (Shift = critical damage)."""
+
+    def test_commands_wait_until_the_wake_up_key_is_released(self):
+        h = Harness()
+        h.T.shift = True                       # the nudge's key-down
+        cid = h.command("ping")
+        self.assertFalse([e for e in h.events("ack") if e["id"] == cid])
+        wakeups = h.outbox()["wakeups"]
+        h.T.shift = False                      # the key-up event
+        h.E.TableLink.onWakeup()
+        self.assertTrue(h.ack(cid)["ok"])
+        self.assertGreater(h.outbox()["wakeups"], wakeups - 1)
+
+    def test_a_held_ctrl_also_waits(self):
+        h = Harness()
+        h.T.control = True
+        cid = h.command("ping")
+        self.assertFalse([e for e in h.events("ack") if e["id"] == cid])
+        h.T.control = False
+        h.E.TableLink.onWakeup()
+        self.assertTrue(h.ack(cid)["ok"])
+
+
+class LibraryTests(unittest.TestCase):
+    """Only records players could open in FGU are listed, read or added."""
+
+    def setUp(self):
+        self.h = Harness()
+        s, E = self.h.set, self.h.E
+        # Campaign items: one shared, one not, one shared but unidentified
+        s("item.id-00001.name", "string", "Shared Sword")
+        s("item.id-00001.type", "string", "Weapon")
+        s("item.id-00001.gmnotes", "string", "secret")
+        E.DB.setPublic("item.id-00001", True)
+        s("item.id-00002.name", "string", "GM Only Wand")
+        s("item.id-00003.name", "string", "Cloak of Elvenkind")
+        s("item.id-00003.nonid_name", "string", "Grey cloak")
+        s("item.id-00003.nonid_notes", "string", "A soft grey cloak.")
+        s("item.id-00003.isidentified", "number", 0)
+        E.DB.setPublic("item.id-00003", True)
+        # Module records: allowed module vs GM-only module
+        s("spell.id-00001@PHB.name", "string", "Fire Bolt")
+        s("spell.id-00001@PHB.level", "number", 0)
+        s("spell.id-00002@DMG.name", "string", "Secret Spell")
+        s("class.id-00001@PHB.name", "string", "Ranger")
+        # Other record types players can see in CoreRPG's library
+        s("npc.id-00001.name", "string", "Friendly Guide")
+        E.DB.setPublic("npc.id-00001", True)
+        s("npc.id-00002.name", "string", "Villain")
+        s("encounter.id-00001.name", "string", "The Letter")
+        E.DB.setPublic("encounter.id-00001", True)
+        s("secret.id-00001.name", "string", "Hidden type record")
+        E.DB.setPublic("secret.id-00001", True)
+        s("image.id-00001.name", "string", "Map")
+        E.DB.setPublic("image.id-00001", True)
+        self.h.T.modules = self.h._to_lua({
+            "PHB": {"name": "PHB", "displayname": "Player's Handbook", "permission": "allow"},
+            "DMG": {"name": "DMG", "displayname": "Dungeon Master's Guide", "permission": "disallow"},
+        })
+
+    def index(self):
+        cid = self.h.command("library_index")
+        self.assertTrue(self.h.ack(cid)["ok"])
+        ev = self.h.events("library")[-1]
+        doc = json.loads(self.h.T.files["C:/FG/TableLink_library.json"])
+        self.assertEqual(doc["lib"], ev["lib"])
+        return doc
+
+    def test_index_lists_only_player_visible_records(self):
+        doc = self.index()
+        names = {r["n"]: r for r in doc["records"]}
+        self.assertEqual(set(names), {"Shared Sword", "Grey cloak", "Fire Bolt", "Ranger", "Friendly Guide", "The Letter"})
+        self.assertEqual(names["Fire Bolt"]["m"], "Player's Handbook")
+        self.assertEqual(names["Fire Bolt"]["lvl"], 0)
+        self.assertEqual(names["Shared Sword"]["sub"], "Weapon")
+        self.assertNotIn("sub", names["Grey cloak"])           # unidentified: no type either
+        types = {t["type"]: t for t in doc["types"]}
+        # Character-building types first, then the rest by name; hidden types, images and characters never.
+        self.assertEqual([t["type"] for t in doc["types"]], ["item", "spell", "class", "npc", "story"])
+        self.assertTrue(types["item"]["add"])
+        self.assertFalse(types["class"]["add"])
+
+    def record(self, path):
+        cid = self.h.command("library_record", path=path)
+        ack = self.h.ack(cid)
+        if not ack["ok"]:
+            return None
+        doc = json.loads(self.h.T.files["C:/FG/TableLink_library_records.json"])
+        rec = self.h.events("library_record")[-1]["rec"]
+        return next(r for r in doc["records"] if r["rec"] == rec)
+
+    def test_record_hides_gm_fields_and_unidentified_details(self):
+        sword = self.record("item.id-00001")
+        self.assertEqual(sword["v"]["name"], ["string", "Shared Sword"])
+        self.assertNotIn("gmnotes", sword["v"])
+        cloak = self.record("item.id-00003")
+        self.assertEqual(cloak["v"]["name"], ["string", "Grey cloak"])
+        self.assertEqual(cloak["v"]["notes"], ["formattedtext", "A soft grey cloak."])
+        self.assertEqual(set(cloak["v"]), {"name", "notes", "isidentified"})
+
+    def test_part_of_a_visible_record_can_be_read(self):
+        """Sheet links can point inside a record, e.g. a class feature."""
+        s = self.h.set
+        s("class.id-00001@PHB.features.id-00002.name", "string", "Favored Enemy")
+        s("class.id-00001@PHB.features.id-00002.text", "formattedtext", "<p>Hunter's Mark.</p>")
+        s("item.id-00002.parts.id-00001.name", "string", "Wand tip")
+        feature = self.record("class.id-00001.features.id-00002@PHB")
+        self.assertEqual(feature["v"]["name"], ["string", "Favored Enemy"])
+        self.assertEqual(feature["rtype"], "class")
+        self.assertIsNone(self.record("item.id-00002.parts.id-00001"))    # inside an unshared record
+        self.assertIsNone(self.record("class.id-00001.nothing@PHB"))       # no such node
+
+    def test_records_of_unlisted_types_follow_fgu_rules(self):
+        """Starfinder class features are a hidden type players reach by links."""
+        s = self.h.set
+        s("reference.classfeature.expertise@PHB.name", "string", "Additional Skill Expertise")
+        s("reference.classfeature.secret@DMG.name", "string", "GM thing")
+        s("notes.id-00001.name", "string", "Shared note")
+        s("notes.id-00001.parts.id-00001.name", "string", "Part of a shared note")
+        s("notes.id-00002.name", "string", "Private note")
+        self.h.E.DB.setPublic("notes.id-00001", True)
+        self.assertEqual(self.record("reference.classfeature.expertise@PHB")["v"]["name"],
+                         ["string", "Additional Skill Expertise"])            # player-allowed module
+        self.assertIsNone(self.record("reference.classfeature.secret@DMG"))   # GM-only module
+        self.assertIsNotNone(self.record("notes.id-00001.parts.id-00001"))     # inside a shared record
+        self.assertIsNone(self.record("notes.id-00002"))                      # not shared
+        self.h.E.DB.setPublic("charsheet.id-00002", True)
+        self.assertIsNone(self.record("charsheet.id-00002"))                   # live data: never
+
+    def test_hidden_records_cannot_be_read(self):
+        self.assertIsNone(self.record("item.id-00002"))
+        self.assertIsNone(self.record("spell.id-00002@DMG"))
+        self.assertIsNone(self.record("charsheet.id-00002"))     # not a library type
+        self.assertIsNone(self.record("npc.id-00002"))           # not shared
+        # A type the sidebar hides isn't listed, but a shared one opens from links (as in FGU).
+        self.assertNotIn("secret.id-00001", [r["p"] for r in self.index()["records"]])
+        self.assertIsNotNone(self.record("secret.id-00001"))
+        self.assertEqual(self.record("npc.id-00001")["v"]["name"], ["string", "Friendly Guide"])
+
+    def test_add_item_and_spell(self):
+        cid = self.h.command("library_add", actor="charsheet.id-00001", source="item.id-00001")
+        self.assertTrue(self.h.ack(cid)["ok"])
+        self.assertEqual(self.h._py(self.h.T.transfer)["source"], "item.id-00001")
+        self.assertEqual(self.h._py(self.h.T.transfer)["list"], "charsheet.id-00001.inventorylist")
+        cid = self.h.command("library_add", actor="charsheet.id-00001", source="spell.id-00001@PHB", group="Spells")
+        self.assertTrue(self.h.ack(cid)["ok"])
+        self.assertEqual(self.h._py(self.h.T.addedPower),
+                         {"class": "reference_spell", "source": "spell.id-00001@PHB",
+                          "char": "charsheet.id-00001", "group": "Spells"})
+
+    def share(self, path):
+        node = self.h.E.DB.findNode(path)
+        self.h.E.WindowMenuManager.performMenuShare(self.h._to_lua({"window": {}}))   # no node: ignored
+        c = self.h.lua.table_from({"window": self.h.lua.table_from({"node": node})})
+        self.h.E.WindowMenuManager.performMenuShare(c)
+
+    def test_sharing_a_record_announces_a_handout(self):
+        self.h.set("encounter.id-00002.name", "string", "Secret Letter")
+        self.share("encounter.id-00002")
+        ev = self.h.events("handout")[-1]
+        self.assertEqual((ev["path"], ev["name"], ev["rtype"], ev["picture"]),
+                         ("encounter.id-00002", "Secret Letter", "story", ""))
+        # Pressing it again unshares: no new handout.
+        self.share("encounter.id-00002")
+        self.assertEqual(len(self.h.events("handout")), 1)
+        self.assertFalse(self.h.E.DB.isPublic("encounter.id-00002"))
+
+    def test_sharing_a_picture_announces_it(self):
+        self.h.set("picture.id-00001.name", "string", "Wanted Poster")
+        self.h.set("picture.id-00001.picture", "string", "images/wanted.png@Adventure")
+        self.h.E.PictureManager.sendPictureShare(self.h.E.DB.findNode("picture.id-00001"))
+        self.assertEqual(self.h._py(self.h.T.pictureShared), "picture.id-00001")    # FGU's own share still runs
+        ev = self.h.events("handout")[-1]
+        self.assertEqual((ev["name"], ev["picture"]), ("Wanted Poster", "images/wanted.png@Adventure"))
+
+    def test_spells_are_only_addable_in_5e(self):
+        self.h.T.ruleset = "SFRPG"
+        doc = self.index()
+        types = {t["type"]: t["add"] for t in doc["types"]}
+        self.assertEqual((types["item"], types["spell"]), (True, False))
+        cid = self.h.command("library_add", actor="charsheet.id-00001", source="spell.id-00001@PHB")
+        self.assertFalse(self.h.ack(cid)["ok"])
+
+    def test_cannot_add_hidden_or_non_addable_records(self):
+        for source in ("item.id-00002", "spell.id-00002@DMG", "class.id-00001@PHB"):
+            cid = self.h.command("library_add", actor="charsheet.id-00001", source=source)
+            self.assertFalse(self.h.ack(cid)["ok"], source)
+        cid = self.h.command("library_add", actor="combattracker.list.id-00004", source="item.id-00001")
+        self.assertFalse(self.h.ack(cid)["ok"])
 
 
 if __name__ == "__main__":
