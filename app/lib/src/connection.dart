@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
+import 'format.dart';
 import 'settings.dart';
 import 'tree.dart';
 
@@ -39,7 +41,8 @@ class ChatMessage {
             if (d is Map) (type: '${d['type']}', result: (d['result'] as num?) ?? 0, dropped: d['dropped'] == true)
         ],
         mod = m['mod'] as num?,
-        total = m['total'] as num?;
+        total = m['total'] as num?,
+        mine = m['mine'] == true;
   final String sender;
   final String text;
   final String mode;
@@ -47,6 +50,9 @@ class ChatMessage {
   final List<({String type, num result, bool dropped})> dice;
   final num? mod;
   final num? total;
+
+  /// A roll this device made (the companion matched its "[via ...]" tag).
+  final bool mine;
 }
 
 class RollPrompt {
@@ -83,6 +89,53 @@ class LootItem {
   final String type;
 }
 
+/// A record or picture the GM shared with players.
+class Handout {
+  Handout(Map m)
+      : path = '${m['path']}',
+        name = '${m['name'] ?? 'Handout'}',
+        rtype = '${m['rtype'] ?? ''}',
+        picture = '${m['picture'] ?? ''}';
+  final String path;
+  final String name;
+  final String rtype;
+  final String picture;   // an image asset to show, or ''
+}
+
+/// One record in the shared library (see docs/protocol.md, `library`).
+class LibraryEntry {
+  LibraryEntry(Map m)
+      : path = '${m['p']}',
+        type = '${m['t']}',
+        name = '${m['n'] ?? ''}',
+        module = '${m['m'] ?? ''}',
+        level = (m['lvl'] as num?)?.toInt(),
+        sub = '${m['sub'] ?? ''}';
+  /// A record opened from a link on a character sheet (type unknown).
+  LibraryEntry.link(this.path, this.name)
+      : type = '',
+        module = path.contains('@') ? path.substring(path.indexOf('@') + 1) : '',
+        level = null,
+        sub = '';
+
+  final String path;
+  final String type;
+  final String name;
+  final String module;   // module display name, '' for campaign records
+  final int? level;      // spells
+  final String sub;      // item type
+}
+
+class LibraryType {
+  LibraryType(Map m)
+      : type = '${m['type']}',
+        label = '${m['label'] ?? m['type']}',
+        addable = m['add'] == true;
+  final String type;
+  final String label;
+  final bool addable;
+}
+
 /// An image the companion sent (portrait or token).
 class TokenImage {
   TokenImage(this.bytes);
@@ -109,6 +162,15 @@ class TableLink extends ChangeNotifier {
   List<CharacterInfo> companions = [];   // friendly CT creatures that can be controlled
   List<String> kinds = [];                // action kinds FGU supports in this ruleset
   List<LootItem> loot = [];
+
+  /// The shared library (null until first opened), and records fetched from it
+  /// (path -> record tree, or null if FGU says it's no longer available).
+  List<LibraryType>? libraryTypes;
+  List<LibraryEntry> library = [];
+  bool libraryLoading = false;
+  bool libraryUnsupported = false;   // the companion is too old for the library
+  final Map<String, Map<String, dynamic>?> libraryRecords = {};
+  final Set<String> _requestedRecords = {};
   final Map<String, Map<String, List<Map<String, dynamic>>>> actorActions = {};  // NPC abilities
   final Map<String, TokenImage> images = {};
   final Map<String, Map<String, String>> actionTexts = {};  // actor -> {node path(#part): FGU's text}
@@ -147,6 +209,25 @@ class TableLink extends ChangeNotifier {
 
   final StreamController<RollPrompt> _newPrompts = StreamController.broadcast();
   Stream<RollPrompt> get newPrompts => _newPrompts.stream;
+
+  /// A roll was just sent: the die sizes to show as tumbling shadows ([20], [8, 8]...).
+  final StreamController<List<int>> _rolls = StreamController.broadcast();
+  Stream<List<int>> get rolls => _rolls.stream;
+
+  /// Results of this device's own rolls, as they arrive in FGU's chat.
+  final StreamController<ChatMessage> _myResults = StreamController.broadcast();
+  Stream<ChatMessage> get myResults => _myResults.stream;
+
+  /// One of this device's characters just became active in the combat tracker.
+  final StreamController<String> _turns = StreamController.broadcast();
+  Stream<String> get turns => _turns.stream;
+  String _lastActive = '';
+  int _lastRound = -1;
+
+  /// Records and pictures the GM shared with players (newest last).
+  final List<Handout> handouts = [];
+  final StreamController<Handout> _newHandouts = StreamController.broadcast();
+  Stream<Handout> get newHandouts => _newHandouts.stream;
 
   /// Actors this device just gained (e.g. a shapeshifted form, a linked companion).
   final StreamController<String> _newActors = StreamController.broadcast();
@@ -366,6 +447,16 @@ class TableLink extends ChangeNotifier {
         }
       case 'loot':
         loot = [for (final i in (m['items'] as List? ?? const [])) if (i is Map) LootItem(i)];
+      case 'library':
+        libraryTypes = [for (final t in (m['types'] as List? ?? const [])) if (t is Map) LibraryType(t)];
+        library = [for (final r in (m['records'] as List? ?? const [])) if (r is Map) LibraryEntry(r)]
+          ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        libraryLoading = false;
+      case 'library_record':
+        final path = '${m['path']}';
+        _requestedRecords.remove(path);
+        final v = normalize(m['v']);
+        libraryRecords[path] = m['missing'] == true || v is! Map<String, dynamic> ? null : v;
       case 'actor_actions':
         final powers = <String, List<Map<String, dynamic>>>{};
         final raw = m['powers'];
@@ -407,11 +498,29 @@ class TableLink extends ChangeNotifier {
         }
       case 'ct':
         final v = m['v'];
-        if (v is Map<String, dynamic>) ct = v;
+        if (v is Map<String, dynamic>) {
+          ct = v;
+          _checkTurn();
+        }
+      case 'handout':
+        final h = Handout(m);
+        handouts.removeWhere((x) => x.path == h.path);
+        handouts.add(h);
+        if (handouts.length > 20) handouts.removeAt(0);
+        _newHandouts.add(h);
+      case 'handouts':
+        handouts
+          ..clear()
+          ..addAll([for (final h in (m['list'] as List? ?? const [])) if (h is Map) Handout(h)]);
       case 'chat':
-        if (m['history'] == true) chat.clear();
+        final history = m['history'] == true;
+        if (history) chat.clear();
         for (final msg in (m['msgs'] as List? ?? const [])) {
-          if (msg is Map<String, dynamic>) chat.add(ChatMessage(msg));
+          if (msg is! Map<String, dynamic>) continue;
+          final cm = ChatMessage(msg);
+          chat.add(cm);
+          // This device's own roll just landed: show the result briefly.
+          if (!history && cm.mine && cm.total != null && settings.diceShadows) _myResults.add(cm);
         }
         if (chat.length > 300) chat.removeRange(0, chat.length - 300);
       case 'rr':
@@ -438,7 +547,13 @@ class TableLink extends ChangeNotifier {
       case 'status':
         _applyStatus(m);
       case 'error':
-        _errors.add('${m['error']}');
+        final err = '${m['error']}';
+        if (err.startsWith('unknown message: library')) {
+          libraryUnsupported = true;
+          libraryLoading = false;
+        } else {
+          _errors.add(err);
+        }
     }
   }
 
@@ -494,8 +609,10 @@ class TableLink extends ChangeNotifier {
   /// Runs a sheet action (attack, skill...). [targets]: CT paths, or null for
   /// the actor's selected targets.
   int perform(String actor, Map<String, dynamic> action, String label, {List<String>? targets}) {
+    tapFeedback();
     final t = targets ?? targetsOf(actor);
     final keys = pendingKeys.toList();
+    showRoll(diceFor(actor, action, keys));
     pendingKeys.clear();
     return _command({
       ...action,
@@ -535,8 +652,33 @@ class TableLink extends ChangeNotifier {
   int takeItem(String actor, LootItem item, int count) => _command(
       {'type': 'take_item', 'actor': actor, 'source': item.path, 'count': count}, 'Take ${item.name}');
 
-  int fillPrompt(RollPrompt p, List<int> values) =>
-      _command({'type': 'rr_fill', 'rr': p.id, 'values': values}, p.desc.isEmpty ? 'Roll' : p.desc);
+  /// Opens (or refreshes) the shared library; the companion answers with `library`.
+  void openLibrary({bool refresh = false}) {
+    if (!_canSend) return;
+    libraryLoading = libraryTypes == null || refresh;
+    _send({'t': 'library', if (refresh) 'refresh': true});
+    notifyListeners();
+  }
+
+  /// A library record: cached, or requested (listeners are notified when it
+  /// arrives). Returns null while loading; check [libraryRecords] for "missing".
+  Map<String, dynamic>? libraryRecord(String path, {bool reload = false}) {
+    if (!reload && libraryRecords.containsKey(path)) return libraryRecords[path];
+    if (_canSend && (reload || !_requestedRecords.contains(path))) {
+      _requestedRecords.add(path);
+      _send({'t': 'library_record', 'path': path});
+    }
+    return null;
+  }
+
+  int addFromLibrary(String actor, LibraryEntry e, {String? group}) => _command(
+      {'type': 'library_add', 'actor': actor, 'source': e.path, 'group': ?group}, 'Add ${e.name}');
+
+  int fillPrompt(RollPrompt p, List<int> values) {
+    tapFeedback();
+    showRoll(parseDiceSizes(p.slots.isNotEmpty ? p.slots.join('+') : p.dice));
+    return _command({'type': 'rr_fill', 'rr': p.id, 'values': values}, p.desc.isEmpty ? 'Roll' : p.desc);
+  }
 
   void setOwnDice(bool v) {
     settings.ownDice = v;
@@ -564,7 +706,114 @@ class TableLink extends ChangeNotifier {
   int say(String? actor, String text, {bool emote = false}) =>
       _command({'type': 'chat', 'actor': ?actor, 'text': text, if (emote) 'emote': true}, 'Chat');
 
-  int answerPrompt(RollPrompt p) => _command({'type': 'rr_roll', 'rr': p.id}, p.desc.isEmpty ? 'Roll' : p.desc);
+  int answerPrompt(RollPrompt p) {
+    tapFeedback();
+    showRoll(parseDiceSizes(p.slots.isNotEmpty ? p.slots.join('+') : p.dice));
+    return _command({'type': 'rr_roll', 'rr': p.id}, p.desc.isEmpty ? 'Roll' : p.desc);
+  }
+
+  /// A light tick so players feel that a roll was sent (Android; nothing on desktop).
+  void tapFeedback() {
+    if (settings.vibrate) HapticFeedback.lightImpact();
+  }
+
+  void showRoll(List<int> dice) {
+    if (settings.diceShadows && dice.isNotEmpty) _rolls.add(dice);
+  }
+
+  void setDiceShadows(bool v) {
+    settings.diceShadows = v;
+    notifyListeners();
+  }
+
+  /// The dice a roll will most likely use, before FGU rolls it: the dice in
+  /// the action's formula (FGU's button text, a dice-tray expression), or the
+  /// system's usual dice (d20; 2d6 in Traveller), doubled for ADV/DIS.
+  List<int> diceFor(String actor, Map<String, dynamic> action, List<String> keys) {
+    final kind = '${action['kind'] ?? ''}';
+    var text = '';
+    if (kind == 'dice') {
+      text = '${action['expr'] ?? ''}';
+    } else {
+      final node = '${action['node'] ?? ''}';
+      if (node.isNotEmpty) {
+        final sub = action['sub'] != null ? '#${action['sub']}' : '#$kind';
+        text = actionText(actor, '$node$sub');
+        if (text.isEmpty && const {'damage', 'cast', 'heal'}.contains(kind)) text = actionText(actor, node);
+      }
+    }
+    // Damage and healing: the dice stored on the sheet under the weapon or
+    // power (CoreRPG "dice" fields, e.g. damagelist.*.dice = ["d8"]) are exact.
+    if (const {'damage', 'heal', 'power', 'npcpower', 'cast'}.contains(kind) && action['sub'] == null) {
+      final fromSheet = sheetDice(actor, '${action['node'] ?? ''}');
+      if (fromSheet.isNotEmpty) return fromSheet;
+    }
+    final dice = parseDiceSizes(text);
+    if (dice.isNotEmpty) return dice;
+    if (ruleset.toUpperCase().startsWith('MGT') || ruleset.toLowerCase().contains('traveller')) {
+      return keys.any((k) => k == 'BOON' || k == 'BANE') ? [6, 6, 6] : [6, 6];
+    }
+    if (kind == 'damage') return [6];
+    return keys.any((k) => k == 'ADV' || k == 'DIS') ? [20, 20] : [20];
+  }
+
+  /// The die sizes in the "dice" fields under a node of the actor's sheet.
+  List<int> sheetDice(String actor, String node) {
+    if (node.isEmpty || !isUnder(node, actor) || node == actor) return const [];
+    final out = <int>[];
+    void walk(Object? n, int depth) {
+      if (out.length >= 8 || depth > 4) return;
+      if (leafType(n) == 'dice') {
+        final v = leafValue(n);
+        if (v is List) out.addAll(parseDiceSizes(v.map((d) => '$d'.replaceAll(RegExp(r'^[^dD]*'), '1')).join('+')));
+        return;
+      }
+      if (n is Map) {
+        for (final c in n.values) {
+          walk(c, depth + 1);
+        }
+      }
+    }
+
+    walk(getNode(trees[actor], node.substring(actor.length + 1)), 0);
+    return out.length > 8 ? out.sublist(0, 8) : out;
+  }
+
+  void setVibrate(bool v) {
+    settings.vibrate = v;
+    notifyListeners();
+  }
+
+  /// Fires [turns] when one of this device's actors becomes the active
+  /// combatant (a new turn, or the same actor again in a new round).
+  void _checkTurn() {
+    final round = (ct['round'] as num?)?.toInt() ?? 0;
+    String active = '';
+    String mine = '';
+    for (final e in (ct['entries'] as List? ?? const [])) {
+      if (e is! Map || e['active'] != true) continue;
+      active = '${e['path']}';
+      for (final a in actors) {
+        if (e['record'] == a || e['path'] == a) mine = a;
+      }
+    }
+    final changed = active != _lastActive || round != _lastRound;
+    final first = _lastRound < 0;
+    _lastActive = active;
+    _lastRound = round;
+    if (changed && !first && mine.isNotEmpty) {
+      _turns.add(mine);
+      if (settings.vibrate) _turnBuzz();
+    }
+  }
+
+  Future<void> _turnBuzz() async {
+    await HapticFeedback.vibrate();
+    for (var i = 0; i < 2; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+      await HapticFeedback.heavyImpact();
+    }
+  }
 
   void toggleTarget(String actor, String ctPath) {
     final list = targetsOf(actor);
@@ -610,6 +859,10 @@ class TableLink extends ChangeNotifier {
     _errors.close();
     _newPrompts.close();
     _newActors.close();
+    _turns.close();
+    _rolls.close();
+    _myResults.close();
+    _newHandouts.close();
     super.dispose();
   }
 }

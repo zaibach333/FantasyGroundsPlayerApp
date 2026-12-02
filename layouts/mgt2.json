@@ -90,7 +90,8 @@
               "left": "ammo",
               "max": "magazine",
               "hideIfMaxZero": true
-            }
+            },
+            "details": true
           }
         },
         {
@@ -253,7 +254,8 @@
             "value": "count",
             "valueEditable": true,
             "carried": "carried",
-            "description": "description"
+            "description": "description",
+            "details": true
           }
         },
         {

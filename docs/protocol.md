@@ -35,6 +35,9 @@ The companion rewrites the whole file atomically on every change, then taps **Sh
 | `actor_actions` | `actor` | journals the rollable abilities parsed from an NPC's text |
 | `action_texts` | `actor` | journals the texts FGU shows next to action buttons (damage dice, attack bonus, save DC) |
 | `shape_info` | `actor` | Polymorphism extension only: journals the spells/features the character can shapeshift with |
+| `library_index` | `types[]?` (default: every record type the ruleset shows in its library sidebar, except `charsheet` and `image`; character-building types first) | writes `TableLink_library.json` with every record players may see, then journals `library` |
+| `library_record` | `path` | if players may see it: writes the record (or the part of a record a sheet link points to, e.g. a class feature) to `TableLink_library_records.json`, then journals `library_record`. Visibility is checked on the record the path is in |
+| `library_add` | `actor, source, group?` | copies a shared item into a character's inventory (`ItemManager.addItemToList`), or (5E only) a shared spell into its powers (`PowerManager.addPower`, in spell group `group`) |
 | `rr_list` | | re-announces open prompts |
 | `ping` | | |
 
@@ -86,10 +89,22 @@ The journal keeps the newest 400 events. The companion resyncs (requests a snaps
 | `actor_actions` | `actor, powers {power path: [{type, label}]}` |
 | `action_texts` | `actor, texts {node path or path#attack/#damage/#save: text}` |
 | `shape_info` | `actor, filters[]` |
+| `library` | `lib, count` (the index is in `TableLink_library.json`) |
+| `library_record` | `rec, path` (the record is in `TableLink_library_records.json`) |
+| `handout` | `path, name, rtype, picture` (the GM shared a record with the window's share button, or shared a picture; `picture` is its image asset, or `""`) |
 
 ### `TableLink_snapshot.json` (FGU writes)
 
 `{"snap":3, "session":"...", "items":[{"path":"charsheet", "v":<tree>}, {"path":"charsheet.id-00009"}]}`. An item with no `v` means the node doesn't exist. The file is written before its `snapshot` event, so a reader that sees a newer `snap` than its event skips it and waits for the later event.
+
+### Library files (FGU writes)
+
+Library replies can be large, and the journal is rewritten on every flush, so they go in their own files:
+
+- `TableLink_library.json`: `{"lib":2, "session":"...", "types":[{"type":"item","label":"Items","add":true}], "records":[{"p":"item.id-00001@PHB","t":"item","n":"Longsword","m":"Player's Handbook","sub":"Weapon"}, {"p":"spell.id-00003","t":"spell","n":"Fire Bolt","m":"","lvl":0}]}`
+- `TableLink_library_records.json`: `{"session":"...", "records":[{"rec":7, "path":"...", "rtype":"spell", "v":<tree>}]}`, holding the last 12 records asked for.
+
+**What players may see:** a record from a module the GM set to *allow* or *autoload* for players, or a campaign record the GM shared (`DB.isPublic`). The extension checks this on every library command; the companion only reads or adds records that are in the index. Unidentified items show only their unidentified name and notes, and `gmnotes` is never sent.
 
 ### Tree encoding
 
@@ -119,6 +134,8 @@ Every message is a JSON object with a `t` (type) field.
 | `claim` / `release` | `actor`: a character (`charsheet.id-…`) or a friendly non-PC combat tracker entry (`combattracker.list.id-…`, a companion) |
 | `image` | `key` (a token value the device can see) |
 | `link_companion` | `companion` (a CT companion the device controls), `actor` (one of its characters, or `""` to unlink) |
+| `library` | `refresh?`: asks for the shared library. The companion answers with its cached index right away, and asks FGU for a new one if it's older than 30 s (or on `refresh`) |
+| `library_record` | `path`: a record in the index or a part of one, or a library record that a `windowreference` on one of the device's own sheets links to (race, class, feat, feature...). Records under `charsheet`, `combattracker` and `partysheet` are never served. If FGU refuses (not shared, GM-only module) the device gets `missing: true` |
 | `cmd` | `id` (device-chosen int), `cmd` (an inbox command without `seq`/`id`/`device`) |
 | `rename`, `resync`, `ping` | |
 
@@ -141,6 +158,10 @@ Every message is a JSON object with a `t` (type) field.
 | `chat` | `msgs[]`, `history?` |
 | `rr` | `op, id, actor, desc, dice` |
 | `cmd_status` | `id, state: sent/ok/error, error?` |
+| `library` | `types[{type, label, add}], records[{p, t, n, m, lvl?, sub?}]` |
+| `library_record` | `path, v`, or `path, missing: true` |
+| `handout` | `path, name, rtype, picture`: the GM just shared this with players |
+| `handouts` | `list[...]`: the last 20, sent on connect. Shared records can be read with `library_record`, shared pictures fetched with `image` |
 
 If a device disconnects and doesn't come back within 60 seconds, the companion frees its characters.
 

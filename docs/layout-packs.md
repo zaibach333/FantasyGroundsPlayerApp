@@ -24,7 +24,8 @@ All paths are relative to the character record, e.g. `hp.wounds` means `charshee
 | type | purpose | main fields |
 |---|---|---|
 | `list` | rows from a list node (weapons, skills, inventory, features) | `path, title, sort, compact, row{title, subtitle, value, format, valueEditable, prof, tap, drag, buttons[{label, icon, action, drag}], counter{label, used | left, max, hideIfMaxZero}, filter, carried, description, detail, detailLabel, detailEditable}` |
-| `powers` | spells and abilities grouped by `group`, one chip per action | `path, group, name, level, summary, description, actions, actionOrder, actionKind` |
+| _(links)_ | list rows get a 📖 button for the record their `shortcut`/`link` points to (turn off with `row.libraryLink: false`); header `subtitle` fields link to `<path>link` (CoreRPG's `racelink`, `themelink`...) or to the field named by `link` | |
+| `powers` | spells and abilities grouped by `group`, one chip per action; with `uses`, tappable pips for limited-use powers | `path, group, name, level, summary, description, actions, actionOrder, actionKind, uses {groupsPath, groupName, casterType, groupUses, max, spent, period}` |
 | `abilities` | ability score cards; tap for a check, the save strip for a save | `items[{key,label}], score, bonus, save, saveProf, checkAction, saveAction` |
 | `stats` | labelled values | `items[{label, path, format, text, editable}]` |
 | `hp` | HP with Damage / Heal / Temp / Max | `total, wounds, temp` |
@@ -56,3 +57,39 @@ Header `stats` entries take `label, path, format ("signed")` and an optional `ac
 Icons: `swords, target, burst, skills, person, backpack, star, notes, dice, magic, heal, effect, shield`.
 
 To support another ruleset, copy `5e.json`, change `rulesets`, and point the paths at that ruleset's `charsheet` fields. To find the field names, open the campaign's `db.xml`, or use the generic tree view in the app.
+
+## Details: how a number is made
+
+Tapping ⓘ on a skill (or a save, initiative...) opens a details page: the parts FGU stores, added up, then the shared rules record with the same name from the library (a skill's entry). Anything the stored parts don't explain (class skill bonuses, armor penalties, effects FGU works out itself) is shown as **Other**.
+
+A pack can describe the parts in a top-level `details` list. Each entry matches a node path relative to the character (`*` = any one part):
+
+```json
+"details": [
+  {"match": "skilllist.*", "rules": {"type": "skill"},
+   "parts": [{"label": "Ranks", "path": "ranks"}, {"ability": "statname"}, {"label": "Misc", "path": "misc"}],
+   "otherHint": "Class skill bonus, armor check penalty, effects..."},
+  {"match": "ac.sources.*", "totalPath": "ac.totals.{name}", "rules": false,
+   "parts": [{"label": "Base", "value": 10}, {"label": "Armor", "path": "armor"}, {"ability": "ability"}]}
+]
+```
+
+| Part | Meaning |
+|---|---|
+| `{"label", "path"}` | a number in the node |
+| `{"ability": field}` | the node's field names an ability (`"wisdom"`); its bonus is read from `abilityBonus` (default `abilities.{key}.bonus`) |
+| `{"label", "abs"}` | a number elsewhere on the character (e.g. `attackbonus.base`) |
+| `{"label", "value"}` | a constant (AC's 10) |
+| `times` | multiply by another number on the character (5E: `prof` × `profbonus`) |
+| `negate` | subtract instead of add |
+
+Entry options: `total` (field in the node, default `total`) or `totalPath` (`{name}` = the node's last part); `rules`: `{"type": record type}` to look the name up in the library, or `false`; `otherHint`.
+
+Without an entry, skill rows still get ⓘ, using CoreRPG-family field names (`base`, `ranks`, `stat`/`statname`/`ability`, `misc`, `temporary`, `armor`, `dodge`...).
+
+Header stats take `"details": "<node>"` (e.g. `"ac.sources.eac"`): a tap opens it, or hold / right-click when the stat also rolls (initiative).
+
+## Formatted text
+
+FGU's formatted text is drawn with headings, bold/italic/underline, bullet lists, boxed frames and bordered tables (a row with one cell spanning the table is drawn as a shaded title row). Links in a `<linklist>` open the record they point to.
+

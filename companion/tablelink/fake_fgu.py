@@ -62,12 +62,48 @@ def load_campaign(db_xml: Path) -> Store:
     return store
 
 
+# What the demo "GM" has shared: (type, record). Paths with @ come from a
+# player-allowed module.
+DEMO_LIBRARY: dict[str, tuple[str, dict]] = {
+    "item.id-00001": ("item", {"name": ["string", "Bag of Holding"], "type": ["string", "Wondrous Item"],
+                               "rarity": ["string", "Uncommon"], "weight": ["number", 15],
+                               "description": ["formattedtext", "<p>This bag has an interior space considerably larger than its outside dimensions.</p>"]}),
+    "item.id-00002": ("item", {"name": ["string", "Grey cloak"], "isidentified": ["number", 0],
+                               "notes": ["formattedtext", "<p>A soft grey cloak.</p>"]}),
+    "item.id-00001@Player's Handbook": ("item", {"name": ["string", "Longsword"], "type": ["string", "Weapon"],
+                                                 "damage": ["string", "1d8 slashing"], "cost": ["string", "15 gp"]}),
+    "spell.id-00001@Player's Handbook": ("spell", {"name": ["string", "Fire Bolt"], "level": ["number", 0],
+                                                   "school": ["string", "Evocation"], "castingtime": ["string", "1 action"],
+                                                   "range": ["string", "120 feet"],
+                                                   "description": ["formattedtext", "<p>You hurl a mote of fire at a creature or object within range.</p>"]}),
+    "spell.id-00002@Player's Handbook": ("spell", {"name": ["string", "Hunter's Mark"], "level": ["number", 1],
+                                                   "school": ["string", "Divination"],
+                                                   "description": ["formattedtext", "<p>You choose a creature you can see within range and mystically mark it as your quarry.</p>"]}),
+    "class.id-00001@Player's Handbook": ("class", {"name": ["string", "Ranger"], "hddie": ["string", "d10"],
+                                                   "text": ["formattedtext", "<p>Far from the bustle of cities and towns...</p>"]}),
+    "feat.id-00001@Player's Handbook": ("feat", {"name": ["string", "Alert"],
+                                                 "text": ["formattedtext", "<p>Always on the lookout for danger.</p>"]}),
+    "race.id-00001@Player's Handbook": ("race", {"name": ["string", "Human"], "speed": ["string", "30 ft."],
+                                                 "text": ["formattedtext", "<p>Humans are the most adaptable of people.</p>"]}),
+    "npc.id-00001": ("npc", {"name": ["string", "Mira the Guide"], "type": ["string", "Humanoid"],
+                             "text": ["formattedtext", "<p>A cheerful halfling who knows every trail in the valley.</p>"]}),
+    "encounter.id-00001": ("story", {"name": ["string", "A Letter from the Mayor"],
+                                     "text": ["formattedtext", "<p>Brave adventurers, our village needs your help...</p>"]}),
+}
+LIBRARY_TYPES = [("item", "Items", True), ("spell", "Spells", True), ("feat", "Feats", False), ("class", "Classes", False),
+                 ("race", "Species", False),
+                 ("npc", "NPCs", False), ("story", "Story", False)]
+
+
 def demo_party() -> Store:
     s = Store()
     def char(cid, name, hp, ac, weapons, skills):
         base = f"charsheet.{cid}"
         s.put(base, {
             "name": ["string", name], "level": ["number", 3], "race": ["string", "Human"],
+            "racelink": ["windowreference", ["reference_race", "race.id-00001@Player's Handbook"]],
+            "featlist": {"id-00001": {"name": ["string", "Alert"],
+                                      "shortcut": ["windowreference", ["reference_feat", "feat.id-00001@Player's Handbook"]]}},
             "hp": {"total": ["number", hp], "wounds": ["number", 0], "temporary": ["number", 0]},
             "defenses": {"ac": {"total": ["number", ac]}}, "profbonus": ["number", 2],
             "speed": {"total": ["number", 30]}, "initiative": {"total": ["number", 2]},
@@ -86,6 +122,21 @@ def demo_party() -> Store:
             "powers": {
                 "id-00001": {"name": ["string", "Cure Wounds"], "group": ["string", "Spells"], "level": ["number", 1],
                              "actions": {"id-00001": {"type": ["string", "heal"], "order": ["number", 1]}}},
+                # Limited-use abilities (use pips in the app)
+                "id-00002": {"name": ["string", "Second Wind"], "group": ["string", "Class Features"],
+                             "prepared": ["number", 1], "cast": ["number", 0], "usesperiod": ["string", "enc"],
+                             "actions": {"id-00001": {"type": ["string", "heal"], "order": ["number", 1]}}},
+                "id-00003": {"name": ["string", "Action Surge"], "group": ["string", "Class Features"],
+                             "prepared": ["number", 2], "cast": ["number", 1], "usesperiod": ["string", "enc"]},
+                "id-00004": {"name": ["string", "Flurry of Blows"], "group": ["string", "Ki"],
+                             "cast": ["number", 1]},
+                "id-00005": {"name": ["string", "Patient Defense"], "group": ["string", "Ki"],
+                             "cast": ["number", 0]},
+            },
+            "powergroup": {
+                "id-00001": {"name": ["string", "Spells"], "castertype": ["string", "memorization"]},
+                "id-00002": {"name": ["string", "Class Features"]},
+                "id-00003": {"name": ["string", "Ki"], "uses": ["number", 4], "usesperiod": ["string", "enc"]},
             },
             "powermeta": {"spellslots1": {"max": ["number", 3], "used": ["number", 0]},
                           "spellslots2": {"max": ["number", 1], "used": ["number", 0]}},
@@ -266,6 +317,10 @@ class FakeFGU:
                 text = str(cmd.get("text") or "")
                 if text.strip() == "/rr" and cmd.get("actor"):
                     self.open_prompt(str(cmd["actor"]), "[SKILL] Perception", ["d20"], 3)
+                elif text.strip() == "/handout":
+                    # Demo: the "GM" shares a story entry with the players.
+                    self.emit({"type": "handout", "path": "encounter.id-00001", "name": "A Letter from the Mayor",
+                               "rtype": "story", "picture": ""})
                 else:
                     sender = self.name_of(cmd["actor"]) if cmd.get("actor") else str(cmd.get("device"))
                     self.chat(sender, text)
@@ -301,6 +356,12 @@ class FakeFGU:
                 self.action_texts(str(cmd.get("actor")))
             elif ctype == "shape_info":
                 self.emit({"type": "shape_info", "actor": cmd.get("actor"), "filters": ["Wild Shape"]})
+            elif ctype == "library_index":
+                self.library_index()
+            elif ctype == "library_record":
+                self.library_record(str(cmd.get("path") or ""))
+            elif ctype == "library_add":
+                self.library_add(cmd)
             elif ctype == "ping":
                 pass
             else:
@@ -337,6 +398,55 @@ class FakeFGU:
         else:
             self.set(source + ".count", "number", have - n)
         self.chat("", f"[Party] -> [{self.name_of(actor)}] : {self.store.value(new + '.name')}" + (f" ({n}x)" if n > 1 else ""))
+
+    # --- library (see tablelink_library.lua)
+
+    library: dict[str, tuple[str, dict]] = DEMO_LIBRARY
+
+    def library_index(self) -> None:
+        self._lib = getattr(self, "_lib", 0) + 1
+        records = []
+        for path, (rtype, rec) in self.library.items():
+            unid = rec.get("isidentified") == ["number", 0]
+            e = {"p": path, "t": rtype, "n": rec["name"][1], "m": path.split("@", 1)[1] if "@" in path else ""}
+            if rtype == "spell":
+                e["lvl"] = rec.get("level", ["number", 0])[1]
+            elif rtype == "item" and not unid:
+                e["sub"] = rec.get("type", ["string", ""])[1]
+            records.append(e)
+        types = [{"type": t, "label": label, "add": add} for t, label, add in LIBRARY_TYPES
+                 if any(r["t"] == t for r in records)]
+        atomic_write(self.data_dir / "TableLink_library.json",
+                     json.dumps({"lib": self._lib, "session": self.session, "types": types, "records": records}))
+        self.emit({"type": "library", "lib": self._lib, "count": len(records)})
+
+    def library_record(self, path: str) -> None:
+        if path not in self.library:
+            raise ValueError("record not available")
+        self._rec = getattr(self, "_rec", 0) + 1
+        recent = getattr(self, "_recent", [])
+        recent.append({"rec": self._rec, "path": path, "rtype": self.library[path][0], "v": self.library[path][1]})
+        self._recent = recent[-12:]
+        atomic_write(self.data_dir / "TableLink_library_records.json",
+                     json.dumps({"session": self.session, "records": self._recent}))
+        self.emit({"type": "library_record", "rec": self._rec, "path": path})
+
+    def library_add(self, cmd: dict) -> None:
+        source = str(cmd.get("source"))
+        actor = str(cmd.get("actor"))
+        if source not in self.library or self.library[source][0] not in ("item", "spell"):
+            raise ValueError("only shared items and spells can be added")
+        rtype, rec = self.library[source]
+        key = f"id-{random.randint(10000, 99999)}"
+        if rtype == "item":
+            base = f"{actor}.inventorylist.{key}"
+            self.set(base + ".name", "string", rec["name"][1])
+            self.set(base + ".count", "number", 1)
+        else:
+            base = f"{actor}.powers.{key}"
+            self.set(base + ".name", "string", rec["name"][1])
+            self.set(base + ".level", "number", rec.get("level", ["number", 0])[1])
+            self.set(base + ".group", "string", str(cmd.get("group") or "Spells"))
 
     def shapeshift(self, actor: str, cmd: dict) -> None:
         """Like the Polymorphism extension: the character's CT entry is swapped

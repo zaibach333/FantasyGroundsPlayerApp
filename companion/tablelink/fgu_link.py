@@ -132,8 +132,12 @@ class OutboxReader:
         wakeups = doc.get("wakeups")
         self.wakeups = wakeups if isinstance(wakeups, int) else None
         self.ruleset = str(doc.get("ruleset") or "")
-        if isinstance(doc.get("kinds"), list):
-            self.kinds = [str(k) for k in doc["kinds"]]
+        kinds = doc.get("kinds")
+        if isinstance(kinds, dict):
+            # Older extensions: FGU's JSON encoder wrote the list as {"1": ..., "2": ...}.
+            kinds = [v for _, v in sorted(kinds.items(), key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 0)]
+        if isinstance(kinds, list):
+            self.kinds = [str(k) for k in kinds]
         events = [e for e in (doc.get("events") or []) if isinstance(e, dict)]
         resync = False
         if doc.get("session") != self.session:

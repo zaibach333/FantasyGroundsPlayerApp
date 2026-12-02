@@ -6,6 +6,7 @@ import '../tree.dart';
 import 'drag.dart';
 import 'edit_dialogs.dart';
 import 'extra_widgets.dart';
+import 'library_screen.dart';
 import 'sheet_widgets.dart';
 
 /// Everything a sheet widget needs: the connection, which actor, and its data.
@@ -110,8 +111,12 @@ class _Header extends StatelessWidget {
   final SheetCtx ctx;
   final Map<String, dynamic> spec;
 
-  String _subtitle() {
-    final parts = <String>[];
+  /// The subtitle parts ("Human", "Ranger 3"...), each with the library
+  /// record it links to, if any: for a field, its `link` from the pack or a
+  /// sibling named `<field>link` (CoreRPG's racelink, themelink...); for a
+  /// list entry, its `shortcut`/`link`.
+  List<(String, String?, String)> _subtitle() {
+    final parts = <(String, String?, String)>[];
     for (final s in (spec['subtitle'] as List? ?? const [])) {
       if (s is! Map) continue;
       final path = '${s['path']}';
@@ -119,14 +124,16 @@ class _Header extends StatelessWidget {
         for (final item in childrenOf(ctx.node(path)).values) {
           final name = textAt(item, '${s['list']}');
           final suffix = s['suffix'] != null ? textAt(item, '${s['suffix']}') : '';
-          if (name.isNotEmpty) parts.add(suffix.isEmpty ? name : '$name $suffix');
+          if (name.isNotEmpty) parts.add((suffix.isEmpty ? name : '$name $suffix', recordLinkOf(item, ctx.actor), name));
         }
       } else {
         final t = ctx.text(path);
-        if (t.isNotEmpty) parts.add(t);
+        if (t.isNotEmpty) {
+          parts.add((t, recordLinkTarget(ctx.node('${s['link'] ?? '${path}link'}'), ctx.actor), t));
+        }
       }
     }
-    return parts.join(' · ');
+    return parts;
   }
 
   @override
@@ -134,6 +141,11 @@ class _Header extends StatelessWidget {
     final theme = Theme.of(context);
     final stats = [for (final s in (spec['stats'] as List? ?? const [])) if (s is Map<String, dynamic>) s];
     final sub = _subtitle();
+    final linkStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.primary,
+      decoration: TextDecoration.underline,
+      decorationColor: theme.colorScheme.primary,
+    );
     return Container(
       width: double.infinity,
       color: theme.colorScheme.surfaceContainer,
@@ -150,7 +162,27 @@ class _Header extends StatelessWidget {
         ),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (sub.isNotEmpty) Text(sub, style: theme.textTheme.bodyMedium),
+            if (sub.isNotEmpty)
+              Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+                for (var i = 0; i < sub.length; i++) ...[
+                  if (i > 0) Text(' · ', style: theme.textTheme.bodyMedium),
+                  if (sub[i].$2 == null)
+                    Text(sub[i].$1, style: theme.textTheme.bodyMedium)
+                  else
+                    Tooltip(
+                      message: 'Read ${sub[i].$3}',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(4),
+                        onTap: () => openRecordLink(context, ctx.link, ctx.actor, sub[i].$2!, sub[i].$3),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Text(sub[i].$1, style: linkStyle),
+                          const SizedBox(width: 2),
+                          Icon(Icons.menu_book_outlined, size: 14, color: theme.colorScheme.primary),
+                        ]),
+                      ),
+                    ),
+                ],
+              ]),
             if (stats.isNotEmpty) ...[
               const SizedBox(height: 6),
               Wrap(spacing: 8, runSpacing: 8, children: [for (final s in stats) HeaderStat(ctx: ctx, spec: s)]),

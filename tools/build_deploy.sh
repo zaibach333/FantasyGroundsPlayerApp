@@ -38,7 +38,7 @@ cp "$ROOT/build/dist/FGUTableLink-Companion-$OS" "$DEPLOY/companion/"
 
 if [ $SKIP_APP -eq 0 ]; then
   cd "$ROOT/app"
-  flutter build "$OS" --release
+  flutter build "$OS" --release --no-tree-shake-icons   # full icon font on desktop
   if [ "$OS" = macos ]; then
     APP="$(ls -d build/macos/Build/Products/Release/*.app | head -1)"
     (cd "$(dirname "$APP")" && ditto -c -k --keepParent "$(basename "$APP")" "$DEPLOY/app/FGUTableLink-$OSNAME.zip")

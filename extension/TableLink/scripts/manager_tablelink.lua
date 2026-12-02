@@ -65,6 +65,9 @@ function onInit()
 	TableLink.registerCommand("rr_list", TableLinkRR.cmdList);
 	TableLink.registerCommand("rr_fill", TableLinkRR.cmdFill);
 	TableLink.registerCommand("take_item", TableLinkActions.cmdTakeItem);
+	TableLink.registerCommand("library_index", TableLinkLibrary.cmdIndex);
+	TableLink.registerCommand("library_record", TableLinkLibrary.cmdRecord);
+	TableLink.registerCommand("library_add", TableLinkLibrary.cmdAdd);
 	TableLink.registerCommand("actor_actions", TableLinkActions.cmdActorActions);
 	TableLink.registerCommand("action_texts", TableLinkActions.cmdActionTexts);
 	TableLink.registerCommand("shape_info", TableLinkActions.cmdShapeInfo);
@@ -80,6 +83,7 @@ function onTabletopInit()
 	TableLinkExport.start();
 	TableLinkActions.start();
 	TableLinkRR.start();
+	TableLinkLibrary.start();
 
 	-- Baseline: commands already in the inbox from before this session are skipped.
 	TableLink.beginBatch();
@@ -174,13 +178,18 @@ function endBatch()
 end
 
 local _sKindsJSON = nil;
+-- Built by hand: FGU's Utility.encodeJSON writes a bare Lua list as an
+-- object ({"1":"attack",...}), not a JSON array.
 function getKindsJSON()
 	if not _sKindsJSON then
-		local bOK, s = pcall(Utility.encodeJSON, TableLinkActions.getSupportedKinds());
-		_sKindsJSON = (bOK and type(s) == "string" and s ~= "") and s or "[]";
-		if _sKindsJSON == "{}" then
-			_sKindsJSON = "[]";
+		local tParts = {};
+		for _, s in ipairs(TableLinkActions.getSupportedKinds() or {}) do
+			s = tostring(s);
+			if s:match("^[%w_]+$") then
+				table.insert(tParts, '"' .. s .. '"');
+			end
 		end
+		_sKindsJSON = "[" .. table.concat(tParts, ",") .. "]";
 	end
 	return _sKindsJSON;
 end
@@ -207,13 +216,35 @@ end
 -- Inbox
 -------------------------------------------------------------------------------
 
+-- True while Shift, Ctrl or Alt is held. FGU reads these while performing
+-- actions (Shift on a damage roll = critical, for example), so device
+-- commands must never run while one is down.
+function isModifierHeld()
+	local function pressed(fn)
+		if type(fn) ~= "function" then
+			return false;
+		end
+		local bOK, b = pcall(fn);
+		return bOK and b == true;
+	end
+	return pressed(Input and Input.isShiftPressed) or pressed(Input and Input.isControlPressed)
+		or pressed(Input and Input.isAltPressed);
+end
+
+-- The companion wakes us with a modifier key tap (onShift/onControl/onAlt
+-- fire on press and on release). Commands run on the release, when no
+-- modifier is held, so FGU sees a plain click: otherwise every damage roll
+-- from a device would be a Shift-click critical. If the GM is holding a
+-- modifier, the commands wait until it's let go.
 function onWakeup()
 	if not _bActive then
 		return;
 	end
 	_nWakeups = _nWakeups + 1;
 	TableLink.beginBatch();
-	TableLink.safePoll();
+	if not TableLink.isModifierHeld() then
+		TableLink.safePoll();
+	end
 	_bDirty = true; -- the wake-up count changed; the companion uses it to confirm its nudge
 	TableLink.endBatch();
 end

@@ -74,7 +74,8 @@
             "value": "count",
             "valueEditable": true,
             "carried": "carried",
-            "description": "description"
+            "description": "description",
+            "details": true
           }
         },
         {

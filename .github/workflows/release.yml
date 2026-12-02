@@ -159,7 +159,7 @@ jobs:
         working-directory: app
         shell: pwsh
         run: |
-          flutter build windows --release
+          flutter build windows --release --no-tree-shake-icons
           New-Item -ItemType Directory -Force ../dist | Out-Null
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath ../dist/FGUTableLink-Windows.zip
       - uses: actions/upload-artifact@v4
@@ -183,7 +183,7 @@ jobs:
       - name: Build macOS app (universal)
         working-directory: app
         run: |
-          flutter build macos --release
+          flutter build macos --release --no-tree-shake-icons
           mkdir -p ../dist
           cd build/macos/Build/Products/Release
           ditto -c -k --keepParent FGUTableLink.app "$GITHUB_WORKSPACE/dist/FGUTableLink-macOS.zip"
@@ -212,7 +212,7 @@ jobs:
       - name: Build Linux app
         working-directory: app
         run: |
-          flutter build linux --release
+          flutter build linux --release --no-tree-shake-icons
           mkdir -p ../dist
           tar -C build/linux/x64/release/bundle -czf ../dist/FGUTableLink-Linux.tar.gz .
       - uses: actions/upload-artifact@v4

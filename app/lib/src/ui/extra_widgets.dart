@@ -7,6 +7,7 @@ import 'drag.dart';
 import 'edit_dialogs.dart';
 import 'sheet_view.dart';
 import 'sheet_widgets.dart';
+import 'stat_details.dart';
 
 // ---------------------------------------------------------------- portraits
 
@@ -481,14 +482,17 @@ class AutoSkillsWidget extends StatelessWidget {
           title: 'Saves',
           child: Wrap(spacing: 8, runSpacing: 8, children: [
             for (final s in saves)
-              ActionChipButton(
-                link: link,
-                actor: ctx.actor,
-                action: {'kind': 'save', 'stat': s.key},
-                label: '${capitalize(s.key)} save',
-                text: '${capitalize(s.key)} ${signed(numAt(s.value, 'total'))}',
-                drag: false,
-              ),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                ActionChipButton(
+                  link: link,
+                  actor: ctx.actor,
+                  action: {'kind': 'save', 'stat': s.key},
+                  label: '${capitalize(s.key)} save',
+                  text: '${capitalize(s.key)} ${signed(numAt(s.value, 'total'))}',
+                  drag: false,
+                ),
+                StatInfoButton(ctx: ctx, rel: 'saves.${s.key}', title: '${capitalize(s.key)} save'),
+              ]),
           ]),
         ),
       ));
@@ -501,14 +505,17 @@ class AutoSkillsWidget extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 16),
         child: Align(
           alignment: Alignment.centerLeft,
-          child: ActionChipButton(
-            link: link,
-            actor: ctx.actor,
-            action: const {'kind': 'init'},
-            label: 'Initiative',
-            text: 'Initiative ${signed(init)}',
-            drag: false,
-          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            ActionChipButton(
+              link: link,
+              actor: ctx.actor,
+              action: const {'kind': 'init'},
+              label: 'Initiative',
+              text: 'Initiative ${signed(init)}',
+              drag: false,
+            ),
+            if (ctx.node('initiative') is Map) StatInfoButton(ctx: ctx, rel: 'initiative', title: 'Initiative'),
+          ]),
         ),
       ));
     }

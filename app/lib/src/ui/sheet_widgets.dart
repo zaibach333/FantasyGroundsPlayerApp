@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../format.dart';
+import '../power_uses.dart';
 import '../tree.dart';
 import 'drag.dart';
 import 'edit_dialogs.dart';
 import 'extra_widgets.dart';
+import 'formatted_text.dart';
+import 'library_screen.dart';
+import 'stat_details.dart';
 import 'sheet_view.dart';
 
 /// Layout-pack widget types (see docs/layout-packs.md).
@@ -157,9 +161,21 @@ class HeaderStat extends StatelessWidget {
       ]),
     );
     final action = spec['action'];
+    // "details": the node whose breakdown to show (hold or right-click; a plain
+    // tap when the box has nothing else to do).
+    final details = spec['details'] as String?;
+    void openDetails() => openStatDetails(context, ctx, details!, '${spec['detailsTitle'] ?? spec['label']}');
     if (action is Map<String, dynamic>) {
-      return ActionTarget(
+      final target = ActionTarget(
           link: ctx.link, actor: ctx.actor, action: ctx.action(action), label: '${spec['label']}', drag: false, child: box);
+      if (details == null) return target;
+      return GestureDetector(onLongPress: openDetails, onSecondaryTap: openDetails, child: target);
+    }
+    if (details != null && spec['type'] != 'hp') {
+      return Tooltip(
+        message: 'How ${spec['label']} is worked out',
+        child: InkWell(borderRadius: BorderRadius.circular(8), onTap: openDetails, child: box),
+      );
     }
     if (spec['type'] == 'hp') {
       return Tooltip(
@@ -256,13 +272,18 @@ class _ListRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final title = textAt(item, '${row['title'] ?? 'name'}');
+    final title = playerNameOf(item, '${row['title'] ?? 'name'}');
     final subtitle = row['subtitle'] != null ? capitalize(textAt(item, '${row['subtitle']}')) : '';
-    final desc = row['description'] != null ? formattedToPlain(textAt(item, '${row['description']}')) : '';
+    final descRaw = row['description'] != null ? textAt(item, '${row['description']}') : '';
+    final desc = formattedToPlain(descRaw);
     final prof = row['prof'] != null ? numAt(item, '${row['prof']}') : null;
     final buttons = [for (final b in (row['buttons'] as List? ?? const [])) if (b is Map<String, dynamic>) b];
     final tap = row['tap'] as Map<String, dynamic>?;
     final counter = row['counter'] as Map<String, dynamic>?;
+    // What this entry links to (a weapon's inventory item, the library record
+    // a feat came from...), or with "details": the entry itself.
+    final libPath = (row['libraryLink'] == false ? null : recordLinkOf(item, ctx.actor)) ??
+        (row['details'] == true ? ctx.abs(rel) : null);
 
     Widget? valueWidget;
     if (row['value'] != null) {
@@ -315,6 +336,10 @@ class _ListRow extends StatelessWidget {
               ),
           ]),
         ),
+        if (libPath != null)
+          RecordLinkButton(link: ctx.link, actor: ctx.actor, path: libPath, name: title)
+        else if (StatDetails.forPath(ctx.link.pack, rel) != null || (rel.startsWith('skilllist.') && row['info'] != false))
+          StatInfoButton(ctx: ctx, rel: rel, title: title),
         ?valueWidget,
       ]),
     );
@@ -335,7 +360,7 @@ class _ListRow extends StatelessWidget {
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         expandedAlignment: Alignment.topLeft,
         title: main,
-        children: [SelectableText(desc)],
+        children: [FormattedText(descRaw)],
       );
     }
     return main;
@@ -427,6 +452,10 @@ class PowersWidget extends StatelessWidget {
     }
     if (groups.isEmpty) return const SizedBox.shrink();
     final names = groups.keys.toList()..sort();
+    final usesSpec = spec['uses'] is Map ? PowerUsesSpec(Map<String, dynamic>.from(spec['uses'] as Map)) : null;
+    final uses = usesSpec == null
+        ? const <String, PowerUses>{}
+        : powerUsesFor(ctx.node(path), ctx.node(usesSpec.groupsPath), usesSpec);
     return Section(
       title: spec['title'] as String?,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -443,7 +472,8 @@ class PowersWidget extends StatelessWidget {
                   final l = (numAt(a.value, levelKey) ?? 0).compareTo(numAt(b.value, levelKey) ?? 0);
                   return l != 0 ? l : textAt(a.value, nameKey).compareTo(textAt(b.value, nameKey));
                 })))
-                _PowerRow(ctx: ctx, spec: spec, rel: '$path.${p.key}', power: p.value),
+                _PowerRow(
+                    ctx: ctx, spec: spec, rel: '$path.${p.key}', power: p.value, uses: uses[p.key], usesSpec: usesSpec),
             ]),
           ),
         ],
@@ -453,11 +483,14 @@ class PowersWidget extends StatelessWidget {
 }
 
 class _PowerRow extends StatelessWidget {
-  const _PowerRow({required this.ctx, required this.spec, required this.rel, required this.power});
+  const _PowerRow(
+      {required this.ctx, required this.spec, required this.rel, required this.power, this.uses, this.usesSpec});
   final SheetCtx ctx;
   final Map<String, dynamic> spec;
   final String rel;
   final Object? power;
+  final PowerUses? uses;
+  final PowerUsesSpec? usesSpec;
 
   String _actionLabel(Object? a) {
     final type = textAt(a, 'type');
@@ -494,7 +527,8 @@ class _PowerRow extends StatelessWidget {
     final name = textAt(power, '${spec['name'] ?? 'name'}');
     final level = numAt(power, '${spec['level'] ?? 'level'}') ?? 0;
     final summary = textAt(power, '${spec['summary'] ?? 'shortdescription'}');
-    final desc = formattedToPlain(textAt(power, '${spec['description'] ?? 'description'}'));
+    final descRaw = textAt(power, '${spec['description'] ?? 'description'}');
+    final desc = formattedToPlain(descRaw);
     final actionsKey = '${spec['actions'] ?? 'actions'}';
     final orderKey = '${spec['actionOrder'] ?? 'order'}';
     final kind = '${spec['actionKind'] ?? 'power'}';
@@ -504,7 +538,14 @@ class _PowerRow extends StatelessWidget {
     final cast = spec['cast'] as Map<String, dynamic>?;
     final header = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        Expanded(child: Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
+        Expanded(
+          child: Text(name,
+              style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: uses != null && uses!.left == 0 ? Theme.of(context).disabledColor : null)),
+        ),
+        if (uses != null) UsePips(ctx: ctx, rel: rel, name: name, uses: uses!, field: usesSpec!.spent),
         if (level > 0) Text('Lvl ${plain(level)}  ', style: Theme.of(context).textTheme.bodySmall),
         if (cast != null && ctx.link.supports('cast') && actions.isNotEmpty)
           _CastButton(ctx: ctx, rel: rel, name: name, level: level.toInt(), spec: cast),
@@ -548,7 +589,7 @@ class _PowerRow extends StatelessWidget {
       childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       expandedAlignment: Alignment.topLeft,
       title: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: header),
-      children: [SelectableText(desc.isEmpty ? 'No description.' : desc)],
+      children: [desc.isEmpty ? const Text('No description.') : FormattedText(descRaw)],
     );
   }
 }
@@ -865,7 +906,9 @@ class FieldWidget extends StatelessWidget {
         margin: EdgeInsets.zero,
         child: Padding(
           padding: const EdgeInsets.all(12),
-          child: SelectableText(text.isEmpty ? '—' : text),
+          child: text.isEmpty
+              ? const Text('—')
+              : (leafType(node) == 'formattedtext' ? FormattedText(raw) : SelectableText(text)),
         ),
       ),
     );
@@ -984,7 +1027,10 @@ class TreeWidget extends StatelessWidget {
       _ => '$v',
     };
     VoidCallback? onTap;
-    if (type == 'number') {
+    final libPath = recordLinkTarget(leaf, ctx.actor);
+    if (libPath != null) {
+      onTap = () => openRecordLink(context, ctx.link, ctx.actor, libPath, key);
+    } else if (type == 'number') {
       onTap = () => ctx.editNumberAt(context, rel, key);
     } else if (type == 'string' || type == 'formattedtext') {
       onTap = () => ctx.editTextAt(context, rel, key, multiline: type == 'formattedtext');
@@ -993,7 +1039,9 @@ class TreeWidget extends StatelessWidget {
       dense: true,
       title: Text(key),
       subtitle: Text(display, maxLines: 3, overflow: TextOverflow.ellipsis),
-      trailing: type == 'dice' ? const Icon(Icons.casino) : null,
+      trailing: type == 'dice'
+          ? const Icon(Icons.casino)
+          : (libPath != null ? const Icon(Icons.menu_book_outlined) : null),
       onTap: onTap,
     );
     if (type == 'dice' && (v as List).isNotEmpty) {
@@ -1082,6 +1130,71 @@ class _CastButton extends StatelessWidget {
       onPressed: () => _cast(context, null),
       icon: const Icon(Icons.auto_awesome, size: 16),
       label: Text(level > 0 ? 'Cast' : 'Use'),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- power uses
+
+/// A row of pips for a limited-use power; tap to spend or give back a use.
+class UsePips extends StatelessWidget {
+  const UsePips({super.key, required this.ctx, required this.rel, required this.name, required this.uses, required this.field});
+  final SheetCtx ctx;
+  final String rel;
+  final String name;
+  final PowerUses uses;
+  final String field;
+
+  void _tap(int i) {
+    final v = uses.tap(i);
+    if (v != null) ctx.set('$rel.$field', v, vtype: 'number', label: '$name uses');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tip = '${uses.left} of ${uses.max} left${uses.pooled ? ' (shared pool)' : ''}'
+        ' · recharges: ${usesPeriodLabel(uses.period)}';
+    // Large pools (Ki, Sorcery Points) read better as a number with -/+ buttons.
+    if (uses.max > 8) {
+      return Tooltip(
+        message: tip,
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Spend a use',
+            icon: const Icon(Icons.remove_circle_outline, size: 20),
+            onPressed: uses.left > 0 ? () => _tap(uses.spent + 1) : null,
+          ),
+          Text('${uses.left}/${uses.max}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Give back a use',
+            icon: const Icon(Icons.add_circle_outline, size: 20),
+            onPressed: uses.ownSpent > 0 ? () => _tap(1) : null,
+          ),
+        ]),
+      );
+    }
+    return Tooltip(
+      message: tip,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        for (var i = 1; i <= uses.max; i++)
+          InkResponse(
+            key: ValueKey('pip-$rel-$i'),
+            radius: 16,
+            onTap: () => _tap(i),
+            child: Padding(
+              padding: const EdgeInsets.all(3),
+              child: Icon(
+                i <= uses.spent ? Icons.check_box : Icons.check_box_outline_blank,
+                size: 22,
+                color: i <= uses.spent ? scheme.outline : scheme.primary,
+              ),
+            ),
+          ),
+        const SizedBox(width: 6),
+      ]),
     );
   }
 }
