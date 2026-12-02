@@ -265,6 +265,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          # The download guide, then GitHub's "What's Changed" (merged PRs since
+          # the last release, with links) and the full changelog link.
           gh release create "$TAG" --draft --verify-tag --title "FGUTableLink $TAG" \
-            --notes-file dist/release-notes.md \
+            --notes-file dist/release-notes.md --generate-notes \
             dist/FGUTableLink* dist/TableLink.ext dist/SHA256SUMS.txt
