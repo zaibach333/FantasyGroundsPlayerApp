@@ -79,6 +79,8 @@ The journal keeps the newest 400 events. The companion resyncs (requests a snaps
 
 `commandseq` is the last inbox command FGU picked up from the companion run `inboxsession`. The extension also reads the inbox (at most once a second) when other things wake its Lua: GM activity (hover, opening windows, chat, dice, combat tracker changes), and a tick with connected FGU players who have TableLink loaded. For the tick, the host sends the OOB message `tablelink_ping` to one player, whose TableLink answers `tablelink_pong`; each answer wakes the host, which pings again. When `commandseq` catches up with the inbox, the nudger drops its pending tap.
 
+While FGU is in the background, the nudger pings it instead (Windows): it posts window messages to FGU's window without focusing it (`post-shift`: Shift down/up; `post-mouse`: mouse moves across the window, which fire the extension's hover fallback; `activate-shift`: a brief fake activation around a Shift tap), then waits up to 1.5 s for `commandseq` to catch up. The first method that works is kept; it tries again every 3 s while commands wait. `--test-wake` runs each method once with a `ping` command.
+
 | event | fields |
 |---|---|
 | `hello` | `ruleset, campaign?, kinds[]` (the action kinds this ruleset supports) |

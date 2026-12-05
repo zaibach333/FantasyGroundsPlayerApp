@@ -5,8 +5,13 @@ the inbox changing on its own. It does get a global Input "onShift" event, so
 after writing a roll we briefly tap Shift while FGU is the foreground window.
 The extension polls the inbox on that event. A lone Shift tap types nothing.
 
-If FGU isn't in the foreground the nudge waits until it is (the user isn't
-looking at FGU anyway), and it never fires while the user is holding Shift.
+If FGU isn't in the foreground, the companion pings it in the background
+instead: it posts window messages straight to FGU's window (no focus change,
+the real mouse and keyboard are untouched) and watches the outbox for FGU
+picking the commands up. The extension also checks the inbox when FGU's Lua
+wakes for other reasons (hover, chat...), so a posted mouse move may be enough.
+Whichever kind of message works is kept; if none does, the nudge waits until
+FGU is in the foreground. It never fires while the user is holding Shift.
 
 Platforms:
   Windows  user32 (keybd_event); also tries a background PostMessage.
@@ -24,6 +29,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from typing import Callable
 
 log = logging.getLogger("tablelink")
@@ -32,6 +38,7 @@ HOLD_SECONDS = 0.06   # several frames, so FGU sees the key state change
 MANUAL_HINT = "Tap Shift in FGU to bring device actions in."
 PROBLEM_RECHECK_SECONDS = 5.0
 CONFIRM_SECONDS = 1.5      # how long FGU gets to react to a nudge
+BACKGROUND_RETRY_SECONDS = 3.0   # between background pings while commands wait
 
 
 def is_fgu_name(name: str) -> bool:
@@ -50,10 +57,19 @@ def is_fgu_name(name: str) -> bool:
 class WindowsBackend:
     name = "Windows"
     methods = ["keybd_event"]
+    # Ways to wake FGU while it's behind other windows, by posting messages to
+    # its window (see background_wake). Which ones FGU's engine reacts to is
+    # found by trying: --test-wake.
+    background_methods = ["post-shift", "post-mouse", "activate-shift"]
     VK_SHIFT = 0x10
     KEYEVENTF_KEYUP = 0x0002
+    WM_ACTIVATE = 0x0006
+    WM_SETFOCUS = 0x0007
+    WM_KILLFOCUS = 0x0008
+    WM_ACTIVATEAPP = 0x001C
     WM_KEYDOWN = 0x0100
     WM_KEYUP = 0x0101
+    WM_MOUSEMOVE = 0x0200
 
     def __init__(self) -> None:
         import ctypes
@@ -115,25 +131,54 @@ class WindowsBackend:
         self._user32.EnumWindows(enum_proc, 0)
         return found[0] if found else None
 
-    def post_background_nudge(self) -> bool:
-        """Post Shift down/up straight to FGU's window without focusing it.
-
-        Whether Unity acts on posted key messages while unfocused is engine
-        dependent; if it doesn't, the foreground nudge still happens later.
-        """
-        hwnd = self.find_fgu_window()
-        if not hwnd:
-            return False
-        scan = 0x2A << 16
-        self._user32.PostMessageW(hwnd, self.WM_KEYDOWN, self.VK_SHIFT, 1 | scan)
-        self._user32.PostMessageW(hwnd, self.WM_KEYUP, self.VK_SHIFT, 1 | scan | (1 << 30) | (1 << 31))
-        return True
-
     def user_holding_shift(self) -> bool:
         return bool(self._user32.GetAsyncKeyState(self.VK_SHIFT) & 0x8000)
 
     def shift(self, down: bool, method: str = "keybd_event") -> None:
         self._user32.keybd_event(self.VK_SHIFT, 0, 0 if down else self.KEYEVENTF_KEYUP, 0)
+
+    def _post(self, hwnd, msg: int, wparam: int = 0, lparam: int = 0) -> None:
+        self._user32.PostMessageW(hwnd, msg, self._wt.WPARAM(wparam), self._wt.LPARAM(lparam))
+
+    async def _post_shift(self, hwnd) -> None:
+        scan = 0x2A << 16
+        self._post(hwnd, self.WM_KEYDOWN, self.VK_SHIFT, 1 | scan)
+        await asyncio.sleep(HOLD_SECONDS)   # a few frames, so FGU sees the key change
+        self._post(hwnd, self.WM_KEYUP, self.VK_SHIFT, 1 | scan | (1 << 30) | (1 << 31))
+
+    async def _post_mouse(self, hwnd) -> None:
+        """Mouse moves across FGU's window: hovering windows wakes the extension."""
+        rect = self._wt.RECT()
+        if not self._user32.GetClientRect(hwnd, self._ct.byref(rect)) or rect.right <= 0 or rect.bottom <= 0:
+            return
+        for fy in (0.25, 0.5, 0.75):
+            for fx in (0.1, 0.3, 0.5, 0.7, 0.9):
+                x, y = int(rect.right * fx), int(rect.bottom * fy)
+                self._post(hwnd, self.WM_MOUSEMOVE, 0, (y << 16) | (x & 0xFFFF))
+                await asyncio.sleep(0.02)
+
+    async def background_wake(self, method: str) -> bool:
+        """Post one kind of wake-up to FGU's window without focusing it. False: no FGU window."""
+        hwnd = self.find_fgu_window()
+        if not hwnd:
+            return False
+        if method == "post-shift":
+            await self._post_shift(hwnd)
+        elif method == "post-mouse":
+            await self._post_mouse(hwnd)
+        elif method == "activate-shift":
+            # Tell FGU's window it's active for a moment (it isn't really: the
+            # foreground window and the keyboard stay where they are).
+            self._post(hwnd, self.WM_ACTIVATEAPP, 1)
+            self._post(hwnd, self.WM_ACTIVATE, 1)
+            self._post(hwnd, self.WM_SETFOCUS)
+            await asyncio.sleep(HOLD_SECONDS)
+            await self._post_shift(hwnd)
+            await asyncio.sleep(HOLD_SECONDS)
+            self._post(hwnd, self.WM_KILLFOCUS)
+            self._post(hwnd, self.WM_ACTIVATE, 0)
+            self._post(hwnd, self.WM_ACTIVATEAPP, 0)
+        return True
 
 
 # --- macOS (experimental) --------------------------------------------------------
@@ -233,9 +278,6 @@ class MacBackend:
     def fgu_is_foreground(self) -> bool:
         return is_fgu_name(self.front_app())
 
-    def post_background_nudge(self) -> bool:
-        return False
-
     def user_holding_shift(self) -> bool:
         return bool(self._app.CGEventSourceFlagsState(self.COMBINED_STATE) & self.FLAG_SHIFT)
 
@@ -314,9 +356,6 @@ class LinuxBackend:
     def fgu_is_foreground(self) -> bool:
         return is_fgu_name(self.front_app())
 
-    def post_background_nudge(self) -> bool:
-        return False
-
     def user_holding_shift(self) -> bool:
         return False  # no cheap, permission-free way to read it; the tap is harmless anyway
 
@@ -366,6 +405,9 @@ class Nudger:
                 log.warning("Unknown --nudge-method %r; choices here: %s", method, ", ".join(self.methods) or "none")
         self.method_index = 0
         self.checking = True        # still confirming that taps reach FGU
+        self.background_method: str | None = None   # the background ping that worked last
+        self._background_next = 0.0
+        self._background_failed_logged = False
 
     @property
     def method(self) -> str:
@@ -411,6 +453,33 @@ class Nudger:
                 return True
         return False
 
+    async def wait_caught_up(self, seconds: float) -> bool:
+        waited = 0.0
+        while waited < seconds:
+            await asyncio.sleep(0.05)
+            waited += 0.05
+            if self.caught_up():
+                return True
+        return False
+
+    async def background_wake(self) -> bool:
+        """Ping FGU behind other windows; True once it picked the commands up.
+        Tries the method that worked last, else each in turn."""
+        methods = list(getattr(self.backend, "background_methods", []))
+        if self.background_method in methods:
+            methods = [self.background_method]
+        for m in methods:
+            if not await self.backend.background_wake(m):
+                return False   # no FGU window
+            if await self.wait_caught_up(CONFIRM_SECONDS):
+                if m != self.background_method:
+                    log.info("FGU picked up device actions in the background (method: %s).", m)
+                self.background_method = m
+                self._background_failed_logged = False
+                return True
+        self.background_method = None   # stopped working: try them all next time
+        return False
+
     def _on_result(self, reached: bool | None) -> None:
         if reached is None:
             # Extension too old (or outbox unreadable): keep tapping, but say so once.
@@ -449,15 +518,21 @@ class Nudger:
                 waiting_logged = False
                 log.debug("FGU picked up the commands without a nudge.")
                 continue
-            if not self.backend.fgu_is_foreground() or self.backend.user_holding_shift():
+            holding = self.backend.user_holding_shift()
+            if not self.backend.fgu_is_foreground() or holding:
                 if not waiting_logged:
-                    # Try to wake FGU in the background; keep the foreground
-                    # nudge pending as a fallback (a second poll is harmless).
-                    sent = self.backend.post_background_nudge()
-                    log.info("FGU not active (front app: %s)%s; will nudge when FGU is focused.",
-                             self.backend.front_app() or "unknown",
-                             ", sent background nudge" if sent else "")
+                    log.info("FGU not active (front app: %s); pinging it in the background.",
+                             self.backend.front_app() or "unknown")
                     waiting_logged = True
+                if not holding and time.monotonic() >= self._background_next:
+                    self._background_next = time.monotonic() + BACKGROUND_RETRY_SECONDS
+                    if await self.background_wake():
+                        self.pending = False
+                        waiting_logged = False
+                    elif not self._background_failed_logged:
+                        log.info("FGU didn't react in the background; device actions wait until "
+                                 "FGU is the active window (or the GM moves the mouse over it).")
+                        self._background_failed_logged = True
                 continue
             self.pending = False
             if self.checking:
@@ -465,6 +540,55 @@ class Nudger:
             else:
                 await self.tap()
                 log.debug("Nudged FGU (%s)", self.method)
+
+
+async def test_wake(outbox, inbox, seconds: int = 8) -> int:
+    """--test-wake: ping FGU behind other windows with each kind of background
+    message, and see which ones it reacts to (it picks up a "ping" command)."""
+    n = Nudger(caught_up=lambda: outbox.inbox_session == inbox.session and outbox.commandseq >= inbox.seq)
+    methods = list(getattr(n.backend, "background_methods", [])) if n.backend else []
+    print(f"Platform: {sys.platform}, background pings: {', '.join(methods) or 'none'}")
+    if not methods:
+        print("No background ping on this platform yet; device actions wait until FGU is the active window.")
+        return 1
+    if not n.backend.find_fgu_window():
+        print("Fantasy Grounds isn't running. Start it, load the campaign with TableLink enabled, then run this again.")
+        return 1
+    print("Keep FGU open with the campaign loaded, and click into ANOTHER window now (this one is fine),")
+    print("so FGU is in the background. Don't move the mouse over FGU during the test.")
+    for left in range(seconds, 0, -1):
+        print(f"  {left}", flush=True)
+        await asyncio.sleep(1)
+    if n.backend.fgu_is_foreground():
+        print("FGU is the active window, so this would prove nothing. Click another window and run again.")
+        return 1
+
+    async def caught_up(wait: float) -> bool:
+        waited = 0.0
+        while waited < wait:
+            outbox.poll()
+            if n.caught_up():
+                return True
+            await asyncio.sleep(0.05)
+            waited += 0.05
+        return False
+
+    if await caught_up(0.5):
+        print("(FGU already read this companion's inbox; the test still works.)")
+    working = []
+    for m in methods:
+        inbox.send({"type": "ping", "id": f"test-wake-{m}"})
+        await asyncio.sleep(1.2)          # the extension checks at most once a second
+        reached = await n.backend.background_wake(m) and await caught_up(2.0)
+        print(f"  {m:15} {'FGU woke and picked up the command' if reached else 'no response'}", flush=True)
+        if reached:
+            working.append(m)
+    if working:
+        print(f"Working: {', '.join(working)}. The companion uses these by itself while FGU is in the background.")
+        return 0
+    print("FGU didn't react to any background ping. Device actions wait until FGU is the active window.")
+    print("Please report this output on GitHub, with your Windows and FGU versions.")
+    return 1
 
 
 async def test_nudge(outbox, method: str | None = None, seconds: int = 5) -> int:
