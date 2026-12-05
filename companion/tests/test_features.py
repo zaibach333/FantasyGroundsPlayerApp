@@ -141,6 +141,73 @@ def test_images(tmp_path):
     assert r.get("tokens/missing.png") is None
 
 
+def test_guess_campaign_by_character_names(tmp_path):
+    # Every campaign has an id-00001 portrait; the names in db.xml decide.
+    for camp, name in (("Old", "Somebody"), ("Mine", "Ruven & Co")):
+        (tmp_path / "campaigns" / camp / "portraits").mkdir(parents=True)
+        (tmp_path / "campaigns" / camp / "portraits" / "id-00001").write_bytes(PNG)
+        (tmp_path / "campaigns" / camp / "db.xml").write_text(
+            f'<root><charsheet><id-00001><name type="string">{name.replace("&", "&amp;")}</name>'
+            "</id-00001></charsheet></root>", encoding="utf-8")
+    r = ImageResolver(tmp_path)
+    r.guess_campaign({"id-00001": "Ruven & Co"})
+    assert r.campaign == "Mine"
+    r.reset()
+    r.guess_campaign({"id-00001": "Somebody"})
+    assert r.campaign == "Old"
+
+
+def _restart_fgu(rig, tmp_path, campaign):
+    from tablelink.fake_fgu import FakeFGU, demo_party
+    fgu = FakeFGU(tmp_path, demo_party())
+    fgu.campaign = campaign
+    fgu.store.put(RUVEN + ".token", ["token", "portrait_id-00001_token"])
+    fgu.start()
+    rig.fake = fgu
+    rig.step()
+    assert rig.hub.synced
+
+
+def test_campaign_change_frees_characters_and_images(tmp_path):
+    pics = {"A": PNG + b"A", "B": PNG + b"B"}
+    for camp, data in pics.items():
+        (tmp_path / "campaigns" / camp / "portraits").mkdir(parents=True)
+        (tmp_path / "campaigns" / camp / "portraits" / "id-00001").write_bytes(data)
+    rig = Rig(tmp_path)
+    rig.hub.images = ImageResolver(tmp_path)
+    _restart_fgu(rig, tmp_path, "A")
+    c = claimed(rig, RUVEN, WOLF)
+    rig.hub.handle(c, {"t": "link_companion", "companion": WOLF, "actor": RUVEN})
+    rig.hub.handle(c, {"t": "image", "key": "portrait_id-00001_token"})
+    assert base64.b64decode(last(c, "image")["data"]) == pics["A"]
+    assert rig.registry.campaign == "A"
+
+    # FGU restarts with the same campaign: everything is kept.
+    _restart_fgu(rig, tmp_path, "A")
+    assert set(rig.registry.get("dev1").actors) == {RUVEN, WOLF}
+
+    # Another campaign: charsheet.id-00001 is someone else now.
+    _restart_fgu(rig, tmp_path, "B")
+    assert rig.registry.get("dev1").actors == []
+    assert last(c, "actors")["actors"] == []
+    assert last(c, "status")["campaign"] == "B"
+    assert rig.registry.links == {}
+    rig.hub.handle(c, {"t": "image", "key": "portrait_id-00001_token"})
+    assert base64.b64decode(last(c, "image")["data"]) == pics["B"]
+
+    # Back to A: its companion link is still there.
+    _restart_fgu(rig, tmp_path, "A")
+    assert rig.registry.links
+
+
+def test_status_follows_fgu_sync(tmp_path):
+    rig = Rig(tmp_path)
+    c = rig.client()            # connected before FGU is synced
+    assert last(c, "welcome")["status"]["synced"] is False
+    rig.step()
+    assert last(c, "status")["synced"] is True
+
+
 def test_image_requests_limited_to_visible_tokens(tmp_path):
     rig = Rig(tmp_path)
     rig.fake.store.put(RUVEN + ".token", ["token", "portrait_id-00001_token"])

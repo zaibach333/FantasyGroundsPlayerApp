@@ -18,6 +18,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from . import __version__
+
 log = logging.getLogger("tablelink")
 
 INBOX_FILENAME = "TableLink_inbox.json"
@@ -88,6 +90,7 @@ class CommandInbox:
         doc = {
             "version": FORMAT_VERSION,
             "session": self.session,
+            "companion": __version__,     # the extension warns when it's older than itself
             "updated": round(time.time(), 3),
             "running": self.running,
             "lastseq": self.seq,

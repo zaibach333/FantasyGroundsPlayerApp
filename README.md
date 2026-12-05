@@ -80,7 +80,7 @@ Join the GM's Wi-Fi and open the app:
 3. Enter the PIN once.
 4. Choose your character.
 
-Characters are freed when a player leaves or the device stays disconnected for 60 seconds.
+Characters are freed when a player chooses Disconnect, when the device stays disconnected for 60 seconds, or when the GM loads another campaign. With **Stay connected** (on by default), the app rejoins by itself and takes back the characters it was playing.
 
 The full player and GM guide is [deploy/README.md](deploy/README.md). It's also inside every Host zip.
 

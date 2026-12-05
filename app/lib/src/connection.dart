@@ -9,6 +9,20 @@ import 'format.dart';
 import 'settings.dart';
 import 'tree.dart';
 
+/// This app's version (same as pubspec.yaml; tools/check_version.py checks).
+const appVersion = '0.2.0';
+
+/// True when version [a] is older than [b] ("0.1.9" < "0.2.0").
+bool isOlderVersion(String a, String b) {
+  List<int> parts(String v) => [for (final m in RegExp(r'\d+').allMatches(v)) int.parse(m.group(0)!)];
+  final pa = parts(a), pb = parts(b);
+  for (var i = 0; i < pa.length || i < pb.length; i++) {
+    final x = i < pa.length ? pa[i] : 0, y = i < pb.length ? pb[i] : 0;
+    if (x != y) return x < y;
+  }
+  return false;
+}
+
 enum LinkState { disconnected, connecting, needPin, connected }
 
 enum CmdState { sent, ok, error }
@@ -31,6 +45,16 @@ class CharacterInfo {
 }
 
 class ChatMessage {
+  /// A note from this app itself, shown in the chat panel only.
+  ChatMessage.note(this.text)
+      : sender = 'FGUTableLink',
+        mode = '',
+        font = 'systemfont',
+        dice = const [],
+        mod = null,
+        total = null,
+        mine = false;
+
   ChatMessage(Map<String, dynamic> m)
       : sender = '${m['sender'] ?? ''}',
         text = '${m['text'] ?? ''}',
@@ -142,6 +166,18 @@ class TokenImage {
   final Uint8List? bytes;  // null: not available
 }
 
+/// A character's hit points went up or down (healed or damaged).
+class HpChange {
+  HpChange(this.actor, this.delta, this.current, this.total, this.temp);
+  final String actor;
+  final num delta;     // + healed, - damaged (temporary HP included)
+  final num current;   // after the change: total - wounds
+  final num total;
+  final num temp;
+
+  HpChange merge(HpChange later) => HpChange(actor, delta + later.delta, later.current, later.total, later.temp);
+}
+
 /// The connection to the TableLink Companion and everything it tells us.
 class TableLink extends ChangeNotifier {
   TableLink(this.settings);
@@ -155,6 +191,20 @@ class TableLink extends ChangeNotifier {
   bool fguConnected = false;
   bool synced = false;
   String ruleset = '';
+
+  /// The companion's version, from its welcome.
+  String companionVersion = '';
+
+  /// A reminder when the GM's companion is older than this app, or null.
+  String? get companionNote {
+    if (companionVersion.isEmpty || !isOlderVersion(companionVersion, appVersion)) return null;
+    return "The FGUTableLink-Companion on the GM's computer is version $companionVersion, older than this "
+        'app ($appVersion). Ask the GM to update it (and the FGU extension); some features may not work until then.';
+  }
+
+  /// The campaign FGU has loaded ('' if the companion can't tell; null
+  /// before the first status, or with an older companion).
+  String? campaign;
 
   Map<String, dynamic>? layoutPack;     // ruleset-specific pack, if any
   Map<String, dynamic>? genericPack;
@@ -224,6 +274,51 @@ class TableLink extends ChangeNotifier {
   String _lastActive = '';
   int _lastRound = -1;
 
+  /// A character's hit points changed (from FGU or an edit on this device).
+  final StreamController<HpChange> _hpChanges = StreamController.broadcast();
+  Stream<HpChange> get hpChanges => _hpChanges.stream;
+  final Map<String, ({num wounds, num temp})> _hpSeen = {};
+
+  /// Where an actor's HP lives: the layout pack's "hp" widget (or stat), so
+  /// every ruleset with a pack works; CoreRPG's usual fields otherwise.
+  Map<String, dynamic> hpSpecFor(String actor) {
+    var p = pack;
+    if (actor.startsWith('combattracker.')) {
+      p = (p['npc'] as Map<String, dynamic>?) ?? (genericPack?['npc'] as Map<String, dynamic>?) ?? p;
+    }
+    Map<String, dynamic>? find(Object? n, int depth) {
+      if (depth > 6) return null;
+      if (n is Map<String, dynamic> && n['type'] == 'hp' && n['wounds'] is String) return n;
+      final children = n is Map ? n.values : (n is List ? n : const []);
+      for (final c in children) {
+        final f = find(c, depth + 1);
+        if (f != null) return f;
+      }
+      return null;
+    }
+
+    return find(p['header'], 0) ?? find(p, 0) ?? const {'total': 'hp.total', 'wounds': 'hp.wounds', 'temp': 'hp.temporary'};
+  }
+
+  /// Compares each actor's HP with what was last seen and reports changes.
+  void _checkHp() {
+    _hpSeen.removeWhere((k, _) => !actors.contains(k));
+    for (final a in actors) {
+      final tree = trees[a];
+      if (tree is! Map<String, dynamic>) continue;
+      final spec = hpSpecFor(a);
+      final wounds = numAt(tree, '${spec['wounds'] ?? ''}');
+      if (wounds == null) continue;
+      final temp = numAt(tree, '${spec['temp'] ?? ''}') ?? 0;
+      final total = numAt(tree, '${spec['total'] ?? ''}') ?? 0;
+      final before = _hpSeen[a];
+      _hpSeen[a] = (wounds: wounds, temp: temp);
+      if (before == null) continue;
+      final delta = (before.wounds - wounds) + (temp - before.temp);
+      if (delta != 0 && settings.hpPopups) _hpChanges.add(HpChange(a, delta, total - wounds, total, temp));
+    }
+  }
+
   /// Records and pictures the GM shared with players (newest last).
   final List<Handout> handouts = [];
   final StreamController<Handout> _newHandouts = StreamController.broadcast();
@@ -279,37 +374,115 @@ class TableLink extends ChangeNotifier {
 
   Future<void> connect(String addr, {String? name}) async {
     _wantConnected = true;
+    _suspended = false;
     _fresh = true;   // a new login starts without characters; auto-reconnects keep them
-    address = addr.contains(':') ? addr : '$addr:8765';
+    final full = addr.contains(':') ? addr : '$addr:8765';
+    if (full != address) {
+      _forgetCampaign();   // another table: its images are other pictures
+      campaign = null;
+    }
+    address = full;
     if (name != null && name.trim().isNotEmpty) settings.deviceName = name.trim();
     settings.lastAddress = address;
     await _open();
   }
 
+  /// Stay connected: whether there is a table to rejoin by itself.
+  bool get canResume =>
+      settings.stayConnected &&
+      settings.resumeAddress.isNotEmpty &&
+      settings.tokenFor(settings.resumeAddress).isNotEmpty;
+
+  /// Rejoins the last table (app start-up), keeping this device's characters
+  /// or taking them back if the companion freed them meanwhile.
+  Future<void> resume() async {
+    if (!canResume || _wantConnected) return;
+    _wantConnected = true;
+    _suspended = false;
+    _fresh = false;
+    if (settings.resumeAddress != address) {
+      _forgetCampaign();
+      campaign = null;
+    }
+    address = settings.resumeAddress;
+    _retryDelay = 1;
+    await _open();
+  }
+
+  /// Automatically rejoining (not yet at the table): the connect screen
+  /// offers to stop.
+  bool get rejoining => _wantConnected && !_fresh && !inSession && state != LinkState.needPin;
+
+  /// The app is closing. Stay connected: just hang up, so the characters are
+  /// kept for a while and taken back next time. Otherwise leave the table.
+  void leaveApp() {
+    if (!settings.stayConnected) {
+      disconnect();
+      return;
+    }
+    _wantConnected = false;
+    _suspended = true;
+    _retry?.cancel();
+    _closeSocket();
+    state = LinkState.disconnected;
+  }
+
+  bool _suspended = false;
+
+  /// The app is in front again: reconnect now rather than at the next retry
+  /// (phones often drop the connection while asleep).
+  void wake() {
+    if (_suspended) {
+      _suspended = false;
+      resume();
+    } else if (_wantConnected && state == LinkState.disconnected) {
+      _retryDelay = 1;
+      _open();
+    }
+  }
+
+  void setHpPopups(bool v) {
+    settings.hpPopups = v;
+    notifyListeners();
+  }
+
+  void setStayConnected(bool v) {
+    settings.stayConnected = v;
+    notifyListeners();
+  }
+
+  int _socketGen = 0;
+
   Future<void> _open() async {
     _retry?.cancel();
     _closeSocket();
+    final gen = ++_socketGen;
     state = LinkState.connecting;
     lastError = null;
     notifyListeners();
     try {
       final ws = await WebSocket.connect('ws://$address').timeout(const Duration(seconds: 6));
+      if (gen != _socketGen || !_wantConnected) {
+        ws.close();   // a newer connect (or a disconnect) happened while this one was opening
+        return;
+      }
       ws.pingInterval = const Duration(seconds: 15);
       _ws = ws;
       _retryDelay = 1;
-      ws.listen(_onData, onDone: _onClosed, onError: (_) => _onClosed(), cancelOnError: true);
+      ws.listen(_onData, onDone: () => _onClosed(gen), onError: (_) => _onClosed(gen), cancelOnError: true);
       _send({
         't': 'hello',
         'proto': 1,
         'device_id': settings.deviceId,
         'name': deviceName,
         'token': settings.tokenFor(address),
-        'app': '0.1.0',
+        'app': appVersion,
         if (_fresh) 'fresh': true,
       });
     } catch (e) {
+      if (gen != _socketGen) return;
       lastError = 'Could not reach $address';
-      _onClosed();
+      _onClosed(gen);
     }
   }
 
@@ -319,7 +492,8 @@ class TableLink extends ChangeNotifier {
     return Platform.isAndroid ? 'Tablet' : Platform.localHostname;
   }
 
-  void _onClosed() {
+  void _onClosed(int gen) {
+    if (gen != _socketGen) return;   // an old socket closing after a new one opened
     _ws = null;
     final wasConnected = state == LinkState.connected;
     if (state != LinkState.needPin) state = LinkState.disconnected;
@@ -342,8 +516,12 @@ class TableLink extends ChangeNotifier {
   void disconnect() {
     if (state == LinkState.connected) _send({'t': 'release_all'});
     _wantConnected = false;
+    _suspended = false;
     _welcomed = false;
+    _restorePending = false;
+    settings.resumeAddress = '';   // left on purpose: don't rejoin at start-up
     _retry?.cancel();
+    _socketGen++;
     _closeSocket();
     state = LinkState.disconnected;
     lastError = null;
@@ -405,6 +583,11 @@ class TableLink extends ChangeNotifier {
 
   @visibleForTesting
   void handleMessage(Map<String, dynamic> m) {
+    _handle(m);
+    if (const {'tree', 'patch', 'actors'}.contains(m['t'])) _checkHp();
+  }
+
+  void _handle(Map<String, dynamic> m) {
     switch (m['t']) {
       case 'auth':
         state = LinkState.needPin;
@@ -417,18 +600,27 @@ class TableLink extends ChangeNotifier {
         }
       case 'welcome':
         state = LinkState.connected;
+        final wasFresh = _fresh;
         _fresh = false;
         _welcomed = true;
         lastError = null;
         pinError = null;
         final token = m['token'];
         if (token is String && token.isNotEmpty) settings.setToken(address, token);
+        settings.resumeAddress = address;
         serverName = '${(m['server'] as Map?)?['name'] ?? ''}';
         actors = [for (final a in (m['actors'] as List? ?? const [])) '$a'];
+        trees.removeWhere((k, _) => !actors.contains(k));
         _applyStatus(m['status']);
         chat.clear();
         prompts.clear();
+        companionVersion = '${(m['server'] as Map?)?['version'] ?? ''}';
         _requestedImages.removeWhere((k) => !images.containsKey(k));  // ask again after a reconnect
+        // Rejoining after the companion freed this device's characters (it was
+        // away too long, or the app was closed): take them back once the
+        // character list arrives.
+        _restorePending = !wasFresh && actors.isEmpty && settings.stayConnected &&
+            settings.playedAt(address).actors.isNotEmpty;
       case 'layouts':
         ruleset = '${m['ruleset'] ?? ''}';
         layoutPack = m['pack'] as Map<String, dynamic>?;
@@ -444,6 +636,13 @@ class TableLink extends ChangeNotifier {
         companions = read(m['companions']);
         for (final c in [...(m['list'] as List? ?? const []), ...(m['companions'] as List? ?? const [])]) {
           if (c is Map && '${c['token'] ?? ''}'.isNotEmpty) tokens['${c['path']}'] = '${c['token']}';
+        }
+        if (_restorePending) {
+          _restorePending = false;
+          // Remembered again when the companion confirms the claims.
+          if (!_restoreCharacters()) _rememberPlayed();
+        } else {
+          _rememberPlayed();
         }
       case 'loot':
         loot = [for (final i in (m['items'] as List? ?? const [])) if (i is Map) LootItem(i)];
@@ -482,6 +681,7 @@ class TableLink extends ChangeNotifier {
         for (final a in actors) {
           if (!before.contains(a)) _newActors.add(a);
         }
+        _rememberPlayed();
       case 'shape_info':
         shapeFilters['${m['actor']}'] = [for (final f in (m['filters'] as List? ?? const [])) '$f'];
       case 'tree':
@@ -514,7 +714,11 @@ class TableLink extends ChangeNotifier {
           ..addAll([for (final h in (m['list'] as List? ?? const [])) if (h is Map) Handout(h)]);
       case 'chat':
         final history = m['history'] == true;
-        if (history) chat.clear();
+        if (history) {
+          chat.clear();
+          final note = companionNote;
+          if (note != null) chat.add(ChatMessage.note(note));
+        }
         for (final msg in (m['msgs'] as List? ?? const [])) {
           if (msg is! Map<String, dynamic>) continue;
           final cm = ChatMessage(msg);
@@ -559,11 +763,71 @@ class TableLink extends ChangeNotifier {
 
   void _applyStatus(Object? s) {
     if (s is Map) {
+      final wasSynced = synced;
       fguConnected = s['fgu'] == true;
       synced = s['synced'] == true;
       if (s['kinds'] is List) kinds = [for (final k in s['kinds'] as List) '$k'];
       ruleset = '${s['ruleset'] ?? ruleset}';
+      if (s.containsKey('campaign')) {
+        final c = '${s['campaign'] ?? ''}';
+        // Another campaign: the same image keys (portrait_id-00001_token) and
+        // record paths now mean other characters' pictures and records.
+        if (campaign != null && c != campaign) _forgetCampaign();
+        campaign = c;
+      }
+      if (synced && !wasSynced) {
+        // Images asked for before FGU was synced may have come back "missing".
+        images.removeWhere((_, v) => v.bytes == null);
+        _requestedImages.removeWhere((k) => !images.containsKey(k));
+      }
     }
+  }
+
+  /// Drops everything that belongs to one campaign (or one companion).
+  void _forgetCampaign() {
+    _hpSeen.clear();
+    images.clear();
+    _requestedImages.clear();
+    libraryTypes = null;
+    library = [];
+    libraryRecords.clear();
+    _requestedRecords.clear();
+    actorActions.clear();
+    actionTexts.clear();
+    shapeFilters.clear();
+    handouts.clear();
+    targets.clear();
+  }
+
+  bool _restorePending = false;
+
+  /// Stay connected: what this device plays, to take back after a rejoin.
+  void _rememberPlayed() {
+    if (_restorePending || !_welcomed || address.isEmpty) return;
+    final before = settings.playedAt(address).actors;
+    final now = <String, String>{};
+    for (final a in actors) {
+      if (!a.startsWith('charsheet.')) continue;   // forms and companions follow their character
+      final info = characters.where((c) => c.path == a).firstOrNull;
+      now[a] = info?.name ?? before[a] ?? '';
+    }
+    settings.setPlayedAt(address, campaign ?? '', now);
+  }
+
+  /// Claims the characters this device played before, if they are still the
+  /// same characters (same campaign and name) and nobody else took them.
+  bool _restoreCharacters() {
+    final played = settings.playedAt(address);
+    if (played.campaign.isNotEmpty && (campaign ?? '').isNotEmpty && played.campaign != campaign) return false;
+    var any = false;
+    for (final e in played.actors.entries) {
+      final c = characters.where((c) => c.path == e.key).firstOrNull;
+      if (c == null || c.holders.isNotEmpty) continue;
+      if (e.value.isNotEmpty && c.name != e.value) continue;
+      claim(e.key);
+      any = true;
+    }
+    return any;
   }
 
   void _applyOp(Map op) {
@@ -698,6 +962,7 @@ class TableLink extends ChangeNotifier {
     final tree = trees[actor];
     if (tree is Map<String, dynamic> && isUnder(path, actor) && path != actor) {
       putNode(tree, path.substring(actor.length + 1), [vtype, value]);  // optimistic
+      _checkHp();
     }
     return _command({'type': 'set_value', 'actor': actor, 'path': path, 'vtype': vtype, 'value': value},
         label ?? 'Edit');
@@ -854,6 +1119,7 @@ class TableLink extends ChangeNotifier {
   @override
   void dispose() {
     _wantConnected = false;
+    _socketGen++;
     _retry?.cancel();
     _closeSocket();
     _errors.close();
@@ -863,6 +1129,7 @@ class TableLink extends ChangeNotifier {
     _rolls.close();
     _myResults.close();
     _newHandouts.close();
+    _hpChanges.close();
     super.dispose();
   }
 }

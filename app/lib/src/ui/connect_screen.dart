@@ -66,7 +66,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       labelText: 'This device\'s name', hintText: 'e.g. Sam\'s tablet', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 16),
-                if (link.state == LinkState.needPin) _pinCard(context) else ...[
+                if (link.rejoining) _rejoinCard(context)
+                else if (link.state == LinkState.needPin) _pinCard(context) else ...[
                   Row(children: [
                     Text('Games on this network', style: theme.textTheme.titleMedium),
                     const Spacer(),
@@ -105,7 +106,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     FilledButton(onPressed: busy ? null : () => _connect(_address.text), child: const Text('Connect')),
                   ]),
                 ],
-                const SizedBox(height: 16),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: link.settings.stayConnected,
+                  onChanged: link.setStayConnected,
+                  title: const Text('Stay connected'),
+                  subtitle: const Text('Rejoin by itself after a drop-out or when the app opens again, '
+                      'and take back your characters'),
+                ),
+                const SizedBox(height: 8),
                 if (busy) const LinearProgressIndicator(),
                 if (link.lastError != null)
                   Padding(
@@ -116,6 +125,18 @@ class _ConnectScreenState extends State<ConnectScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _rejoinCard(BuildContext context) {
+    final link = widget.link;
+    return Card(
+      child: ListTile(
+        leading: const Icon(Icons.sync),
+        title: Text('Rejoining ${link.serverName.isEmpty ? link.address : link.serverName}…'),
+        subtitle: const Text("Keeps trying until the GM's computer answers."),
+        trailing: TextButton(onPressed: link.disconnect, child: const Text('Stop')),
       ),
     );
   }

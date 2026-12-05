@@ -275,11 +275,16 @@ class _DicePainter extends CustomPainter {
 
 /// This device's own roll result, shown briefly when it lands in FGU's chat:
 /// the dice it rolled (same faint shapes as the shadows) with their faces,
-/// and the total. Just a notice: about 1.6 seconds, never takes taps.
+/// and the total. Also "Healed" / "Damaged" when the shown character's hit
+/// points change. Just notices: about 1.6 seconds each, one after another
+/// (never on top of each other), never taking taps.
 class RollResultOverlay extends StatefulWidget {
-  const RollResultOverlay({super.key, required this.link, required this.child});
+  const RollResultOverlay({super.key, required this.link, required this.child, this.actor});
   final TableLink link;
   final Widget child;
+
+  /// The character on screen: only its HP changes are shown.
+  final String? actor;
 
   static const duration = Duration(milliseconds: 1600);
 
@@ -293,29 +298,53 @@ class _RollResultOverlayState extends State<RollResultOverlay>
     vsync: this,
     duration: RollResultOverlay.duration,
   );
-  ChatMessage? _shown;
+  Object? _shown;   // a ChatMessage or an HpChange
+  final List<Object> _queue = [];
   StreamSubscription<ChatMessage>? _sub;
+  StreamSubscription<HpChange>? _hpSub;
 
   @override
   void initState() {
     super.initState();
-    _sub = widget.link.myResults.listen((m) {
-      if (!mounted || MediaQuery.maybeDisableAnimationsOf(context) == true) {
-        return;
-      }
-      setState(() => _shown = m);
-      _anim.forward(from: 0);
+    _sub = widget.link.myResults.listen(_add);
+    _hpSub = widget.link.hpChanges.listen((h) {
+      if (h.actor == widget.actor) _add(h);
     });
     _anim.addStatusListener((s) {
-      if (s == AnimationStatus.completed && mounted) {
-        setState(() => _shown = null);
-      }
+      if (s == AnimationStatus.completed && mounted) _next();
     });
+  }
+
+  void _add(Object notice) {
+    if (!mounted || MediaQuery.maybeDisableAnimationsOf(context) == true) {
+      return;
+    }
+    // Several HP changes in a row (damage then temp HP...) read as one.
+    final last = _queue.isNotEmpty ? _queue.last : null;
+    if (notice is HpChange && last is HpChange && last.actor == notice.actor) {
+      _queue[_queue.length - 1] = last.merge(notice);
+    } else {
+      _queue.add(notice);
+      if (_queue.length > 4) _queue.removeAt(0);   // don't lag far behind the table
+    }
+    if (_shown == null) _next();
+  }
+
+  void _next() {
+    while (_queue.isNotEmpty) {
+      final n = _queue.removeAt(0);
+      if (n is HpChange && n.delta == 0) continue;   // merged back to nothing
+      setState(() => _shown = n);
+      _anim.forward(from: 0);
+      return;
+    }
+    setState(() => _shown = null);
   }
 
   @override
   void dispose() {
     _sub?.cancel();
+    _hpSub?.cancel();
     _anim.dispose();
     super.dispose();
   }
@@ -355,7 +384,7 @@ class _RollResultOverlayState extends State<RollResultOverlay>
                           0.96 +
                           0.04 *
                               Curves.easeOut.transform((t * 5).clamp(0.0, 1.0)),
-                      child: _card(context, m),
+                      child: m is HpChange ? _hpCard(context, m) : _card(context, m as ChatMessage),
                     ),
                   );
                 },
@@ -363,6 +392,52 @@ class _RollResultOverlayState extends State<RollResultOverlay>
             ),
           ),
       ],
+    );
+  }
+
+  Widget _hpCard(BuildContext context, HpChange h) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final ink = dark ? Colors.white : Colors.black;
+    final healed = h.delta > 0;
+    final color = healed
+        ? (dark ? Colors.greenAccent.shade400 : Colors.green.shade700)
+        : (dark ? Colors.redAccent.shade200 : Colors.red.shade700);
+    String n(num v) => v == v.roundToDouble() ? '${v.round()}' : '$v';
+    final amount = n(h.delta.abs());
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '${widget.link.nameOf(h.actor)} ${healed ? 'healed' : 'damaged'}',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleMedium?.copyWith(
+              color: ink.withValues(alpha: 0.75),
+              shadows: const [Shadow(blurRadius: 6, color: Colors.black38)],
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            healed ? '+$amount' : '−$amount',
+            style: TextStyle(
+              fontSize: 72,
+              height: 1.0,
+              fontWeight: FontWeight.w800,
+              color: color.withValues(alpha: 0.9),
+              shadows: const [Shadow(blurRadius: 12, color: Colors.black45)],
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'HP ${n(h.current)} / ${n(h.total)}${h.temp > 0 ? '  (+${n(h.temp)} temp)' : ''}',
+            style: theme.textTheme.titleMedium?.copyWith(
+              color: ink.withValues(alpha: 0.75),
+              shadows: const [Shadow(blurRadius: 6, color: Colors.black38)],
+            ),
+          ),
+        ],
+      ),
     );
   }
 

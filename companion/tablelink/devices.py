@@ -34,15 +34,29 @@ class DeviceRegistry:
     def __init__(self, path: Path | None):
         self.path = path
         self.devices: dict[str, Device] = {}
-        self.links: dict[str, str] = {}   # companion key (its NPC record) -> character path
+        # The campaign the devices' claims belong to ('' until known): character
+        # paths like charsheet.id-00001 mean someone else in another campaign.
+        self.campaign = ""
+        # Per campaign: companion key (its NPC record) -> character path.
+        self.campaign_links: dict[str, dict[str, str]] = {}
         self.load()
+
+    @property
+    def links(self) -> dict[str, str]:
+        """The current campaign's companion links."""
+        return self.campaign_links.setdefault(self.campaign, {})
 
     def load(self) -> None:
         if not self.path or not self.path.exists():
             return
         try:
             doc = json.loads(self.path.read_text(encoding="utf-8"))
-            self.links = {str(k): str(v) for k, v in (doc.get("companion_links") or {}).items()}
+            self.campaign = str(doc.get("campaign") or "")
+            for camp, links in (doc.get("campaign_links") or {}).items():
+                self.campaign_links[str(camp)] = {str(k): str(v) for k, v in (links or {}).items()}
+            if "campaign_links" not in doc:   # saved by an older version
+                self.campaign_links[self.campaign] = {
+                    str(k): str(v) for k, v in (doc.get("companion_links") or {}).items()}
             for d in doc.get("devices", []):
                 dev = Device(id=str(d["id"]), name=str(d.get("name") or "Device"),
                              token=str(d.get("token") or ""), actors=[str(a) for a in d.get("actors", [])])
@@ -54,7 +68,8 @@ class DeviceRegistry:
         if not self.path:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        doc = {"devices": [asdict(d) for d in self.devices.values()], "companion_links": self.links}
+        doc = {"devices": [asdict(d) for d in self.devices.values()], "campaign": self.campaign,
+               "campaign_links": {k: v for k, v in self.campaign_links.items() if v}}
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8")
         os.replace(tmp, self.path)
@@ -104,6 +119,19 @@ class DeviceRegistry:
         else:
             self.links.pop(key, None)
         self.save()
+
+    def set_campaign(self, name: str) -> bool:
+        """FGU has this campaign loaded. Returns True when it differs from the
+        one the claims were made in: the caller then frees them."""
+        if not name or name == self.campaign:
+            return False
+        old = self.campaign
+        if not old and self.campaign_links.get(""):
+            # Links made before the campaign was known belong to this one.
+            self.campaign_links[name] = {**self.campaign_links.pop(""), **self.campaign_links.get(name, {})}
+        self.campaign = name
+        self.save()
+        return bool(old)
 
     def holders(self, actor: str) -> list[str]:
         return [d.name for d in self.devices.values() if actor in d.actors]

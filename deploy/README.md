@@ -44,7 +44,18 @@ Then:
 4. Enter the PIN from the companion window. The device remembers the pairing.
 5. Pick your character. Use the **+** button to also control a familiar, companion or second character.
 
-Characters are freed when you leave. Each time you connect you pick your character again; choosing Disconnect or closing the app frees it for someone else. If a device just drops off the network, its characters are freed after 60 seconds. Short Wi-Fi drop-outs reconnect without losing your character.
+Choosing **Disconnect** frees your characters for someone else, and the next time you connect you pick again. If a device drops off the network, its characters are freed after 60 seconds. Short Wi-Fi drop-outs reconnect without losing your character.
+
+**Stay connected** is on by default. Turn it off on the connect screen or in the ⋮ menu. While it's on:
+- When the app opens again, it rejoins the last table by itself.
+- When you come back to the app after the phone slept, it reconnects straight away.
+- Closing the app only hangs up, so your characters aren't freed straight away.
+- When it rejoins, it takes back the characters you were playing, as long as they're still free. It doesn't take a character back if the GM loaded another campaign or someone else took it.
+- **Stop** on the connect screen cancels a rejoin that can't reach the GM's computer.
+
+When the GM loads a different campaign, everyone's characters are freed, because the same character slots now hold other characters. Pictures saved from the old campaign are cleared too.
+
+If the GM's companion is older than your app, a note in the chat says so. The FGU extension posts the same kind of reminder in the GM's chat.
 
 ## Playing
 
@@ -52,6 +63,7 @@ Characters are freed when you leave. Each time you connect you pick your charact
 - **Drag** (long-press, then move) an attack, damage or spell action onto a creature in the combat tracker to use it against that creature.
   - Tablets in landscape and desktops show the sheet and combat tracker side by side.
   - On phones, the combat tracker slides up while you drag.
+- When the character on screen is healed or damaged, a short **+5** / **−7** pop-up shows the change and the new HP. If a dice result is already showing, the pop-up waits until it's gone. Turn it off with ⋮ → *Show healed / damaged*.
 - **Tap a creature** in the Combat tab to target it, or tap it again to clear. Your own entry can be targeted too. These are the same targets FGU shows on the map.
 - **Hit points:** tap the HP box in the sheet header on any tab for Damage, Heal, Set current, Temp HP and Max HP.
 - **Requested Rolls:** when the GM requests a roll from your character, a bar with a **Roll** button appears at the top.

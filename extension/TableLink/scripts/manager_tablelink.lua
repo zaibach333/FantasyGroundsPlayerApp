@@ -21,12 +21,14 @@
 local INBOX_FILE = "TableLink_inbox.json";
 local OUTBOX_FILE = "TableLink_outbox.json";
 local FORMAT_VERSION = 1;
+local EXTENSION_VERSION = "0.2.0";   -- same as extension.xml (tools/check_version.py checks)
 local MAX_EVENTS = 400;              -- events kept in the outbox journal
 local COMPANION_STALE_SECONDS = 60;  -- companion heartbeats every 15s
 
 local _bActive = false;
 local _sSession = nil;          -- our session id (new each time FGU loads the campaign)
 local _sInboxSession = nil;     -- companion session id
+local _sVersionChecked = nil;   -- companion session whose version we checked
 local _nLastCmdSeq = 0;
 local _nEventSeq = 0;
 local _tEventJSON = {};         -- encoded events, oldest first
@@ -288,6 +290,7 @@ function poll()
 	if not tDoc then
 		return 0;
 	end
+	TableLink.checkCompanionVersion(tDoc);
 	local bFirstRead = false;
 	if tDoc.session ~= _sInboxSession then
 		-- New companion session: its sequence numbers start again. On our very
@@ -310,6 +313,38 @@ function poll()
 		end
 	end
 	return nHandled;
+end
+
+-- True when version string a is older than b ("0.1.9" < "0.2.0").
+function isOlderVersion(a, b)
+	local tA, tB = {}, {};
+	for s in tostring(a or ""):gmatch("%d+") do table.insert(tA, tonumber(s)); end
+	for s in tostring(b or ""):gmatch("%d+") do table.insert(tB, tonumber(s)); end
+	for i = 1, math.max(#tA, #tB) do
+		local nA, nB = tA[i] or 0, tB[i] or 0;
+		if nA ~= nB then
+			return nA < nB;
+		end
+	end
+	return false;
+end
+
+-- Once per companion run (at load, or when it starts later): remind the GM in
+-- chat when the companion is older than this extension.
+function checkCompanionVersion(tDoc)
+	if not TableLink.isCompanionRunning(tDoc) or tDoc.session == _sVersionChecked then
+		return;
+	end
+	_sVersionChecked = tDoc.session;
+	local sVersion = type(tDoc.companion) == "string" and tDoc.companion or "";
+	if sVersion ~= "" and not TableLink.isOlderVersion(sVersion, EXTENSION_VERSION) then
+		return;
+	end
+	local sMsg = string.format("[TableLink] The FGUTableLink-Companion running on this computer is %s, "
+		.. "but this extension is version %s. Please update the companion (and the player app) "
+		.. "from the same release, or some features won't work.",
+		sVersion ~= "" and ("version " .. sVersion) or "an older version", EXTENSION_VERSION);
+	pcall(ChatManager.SystemMessage, sMsg);
 end
 
 local STALE_COMMAND_SECONDS = 30;
