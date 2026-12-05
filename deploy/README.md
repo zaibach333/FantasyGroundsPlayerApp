@@ -30,7 +30,7 @@ GitHub releases have the player apps and the extension, plus a "Host" zip per GM
    **Players without the app:** run `FGUTableLink-Companion-Web` instead. It does everything the plain companion does and also shows **Browsers open** `http://192.168.1.20:8765`. Players open that in any browser on the same Wi-Fi. Only run one of the two companions.
 4. Load the campaign. Typing `/tablelink` in FGU's chat shows the status.
 
-During play, **keep FGU as the active window** on the GM's computer. FGU picks up actions from devices when the companion briefly taps the Shift key, and that only reaches FGU while it is the window in front. If FGU is behind another window, actions wait until you click back into FGU. If an action waits more than 20 seconds, the player sees a "FGU did not respond" message. Run the companion with `--test-nudge` to check that the nudge works.
+During play, **keep FGU as the active window** on the GM's computer. FGU picks up actions from devices when the companion briefly taps the Shift key, and that only reaches FGU while it is the window in front. If FGU is behind another window, actions wait until you click back into FGU. Moving the mouse over FGU, chat arriving or dice landing also brings them in, within a second. If a player joins through FGU itself with TableLink installed, their FGU keeps the GM's FGU awake and actions arrive even while FGU is in the background. `/tablelink` shows whether that "tick" is running. If an action waits more than 20 seconds, the player sees a "FGU did not respond" message. Run the companion with `--test-nudge` to check that the nudge works.
 
 ## Player setup (once per device)
 

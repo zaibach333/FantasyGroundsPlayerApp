@@ -118,7 +118,8 @@ async def main_async(args) -> int:
     outbox = OutboxReader(data_dir)
     nudger = None
     if not fake:
-        nudger = Nudger(wakeups=outbox.current_wakeups, method=args.nudge_method)
+        nudger = Nudger(wakeups=outbox.current_wakeups, method=args.nudge_method,
+                        caught_up=lambda: outbox.inbox_session == inbox.session and outbox.commandseq >= inbox.seq)
     inbox = CommandInbox(data_dir, on_write=nudger.request if nudger else None)
 
     if args.test_nudge:

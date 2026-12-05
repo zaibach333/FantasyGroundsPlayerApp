@@ -115,6 +115,8 @@ class OutboxReader:
         self.session: str | None = None
         self.last_seq = 0
         self.wakeups: int | None = None
+        self.commandseq = 0           # last inbox command FGU picked up...
+        self.inbox_session = ""       # ...from this companion session
         self.ruleset = ""
         self.kinds: list[str] | None = None   # action kinds FGU supports (outbox header)
         self.last_change = 0.0
@@ -134,6 +136,9 @@ class OutboxReader:
         self.last_change = time.time()
         wakeups = doc.get("wakeups")
         self.wakeups = wakeups if isinstance(wakeups, int) else None
+        commandseq = doc.get("commandseq")
+        self.commandseq = commandseq if isinstance(commandseq, int) else 0
+        self.inbox_session = str(doc.get("inboxsession") or "")
         self.ruleset = str(doc.get("ruleset") or "")
         kinds = doc.get("kinds")
         if isinstance(kinds, dict):

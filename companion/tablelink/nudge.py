@@ -343,8 +343,12 @@ class Nudger:
     first one that works.
     """
 
-    def __init__(self, wakeups: Callable[[], int | None] | None = None, method: str | None = None) -> None:
+    def __init__(self, wakeups: Callable[[], int | None] | None = None, method: str | None = None,
+                 caught_up: Callable[[], bool] | None = None) -> None:
         self.pending = False
+        # True once FGU has picked up every command without the nudge (the
+        # extension's fallback wake-ups): then there's nothing left to tap for.
+        self.caught_up = caught_up or (lambda: False)
         try:
             self.backend = make_backend()
         except Exception as exc:  # noqa: BLE001 - missing system library etc.
@@ -439,6 +443,11 @@ class Nudger:
             await asyncio.sleep(self.interval)
             if not self.pending:
                 waiting_logged = False
+                continue
+            if self.caught_up():
+                self.pending = False
+                waiting_logged = False
+                log.debug("FGU picked up the commands without a nudge.")
                 continue
             if not self.backend.fgu_is_foreground() or self.backend.user_holding_shift():
                 if not waiting_logged:

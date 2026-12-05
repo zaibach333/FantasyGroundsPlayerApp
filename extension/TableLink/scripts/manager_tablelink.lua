@@ -12,10 +12,12 @@
 -- FGU's Lua has no sockets, timers or file watchers. The companion writes the
 -- inbox and then taps Shift while FGU is the foreground window; we poll the
 -- inbox on the global onShift/onControl/onAlt input events (same approach as
--- the PixelsFGU extension). Outgoing data needs no nudge: DB handlers and chat
+-- the PixelsFGU extension). As a fallback, tablelink_wake.lua also checks it
+-- when other things wake FGU's Lua (GM activity, a ping/pong tick with
+-- connected FGU players). Outgoing data needs no nudge: DB handlers and chat
 -- callbacks run inside FGU and write the outbox immediately.
 --
--- Host only. On clients the extension stays inert.
+-- Host only. On clients the extension only answers the tick's pings.
 --
 
 local INBOX_FILE = "TableLink_inbox.json";
@@ -37,6 +39,8 @@ local _nPollErrors = 0;
 local _nCommands = 0;
 local _nBatch = 0;              -- >0 while handling a batch of commands
 local _bDirty = false;
+local _bPolling = false;
+local _bCompanionUp = false;    -- the last inbox read found a running companion
 
 local _tHandlers = {};
 
@@ -86,6 +90,7 @@ function onTabletopInit()
 	TableLinkActions.start();
 	TableLinkRR.start();
 	TableLinkLibrary.start();
+	TableLinkWake.start();
 
 	-- Baseline: commands already in the inbox from before this session are skipped.
 	TableLink.beginBatch();
@@ -205,8 +210,9 @@ function flush()
 	-- The supported action kinds go in every write (not just the one-off "hello"
 	-- event, which can scroll out of the journal before a companion reads it).
 	local sOut = string.format(
-		'{"version":%d,"session":"%s","wakeups":%d,"lastseq":%d,"commandseq":%d,"ruleset":"%s","kinds":%s,"events":[%s]}',
+		'{"version":%d,"session":"%s","wakeups":%d,"lastseq":%d,"commandseq":%d,"inboxsession":"%s","ruleset":"%s","kinds":%s,"events":[%s]}',
 		FORMAT_VERSION, _sSession or "", _nWakeups, _nEventSeq, _nLastCmdSeq,
+		(tostring(_sInboxSession or ""):gsub('[^%w%-]', '')),
 		(TableLink.getRuleset():gsub('[^%w%s%._%-]', '')), TableLink.getKindsJSON(), table.concat(_tEventJSON, ","));
 	local bOK, sErr = pcall(File.saveTextFile, File.getDataFolder() .. OUTBOX_FILE, sOut);
 	if not bOK then
@@ -249,6 +255,22 @@ function onWakeup()
 	end
 	_bDirty = true; -- the wake-up count changed; the companion uses it to confirm its nudge
 	TableLink.endBatch();
+	TableLinkWake.kick();
+end
+
+-- Something other than the nudge woke FGU's Lua (tablelink_wake.lua). Not
+-- counted as a wake-up: that count confirms the companion's nudge.
+function onFallbackWake()
+	if not _bActive or _bPolling or TableLink.isModifierHeld() then
+		return;
+	end
+	TableLink.beginBatch();
+	TableLink.safePoll();
+	TableLink.endBatch();
+end
+
+function isCompanionUp()
+	return _bCompanionUp;
 end
 
 function readInbox()
@@ -276,7 +298,12 @@ function isCompanionRunning(tDoc)
 end
 
 function safePoll()
+	if _bPolling then
+		return 0;   -- e.g. a command's chat message woke the fallback mid-poll
+	end
+	_bPolling = true;
 	local bOK, vResult = pcall(TableLink.poll);
+	_bPolling = false;
 	if not bOK then
 		_nPollErrors = _nPollErrors + 1;
 		TableLink.log("poll error: " .. tostring(vResult));
@@ -287,6 +314,7 @@ end
 
 function poll()
 	local tDoc = TableLink.readInbox();
+	_bCompanionUp = TableLink.isCompanionRunning(tDoc);
 	if not tDoc then
 		return 0;
 	end
@@ -462,6 +490,7 @@ function showStatus()
 			table.insert(tLines, string.format("  %s: %s", tostring(tDevice.name), tostring(tDevice.actors or "")));
 		end
 	end
+	table.insert(tLines, TableLinkWake.describe());
 	table.insert(tLines, "Supported actions: " .. TableLinkActions.describeSupport());
 	ChatManager.SystemMessage(table.concat(tLines, "\n"));
 end
