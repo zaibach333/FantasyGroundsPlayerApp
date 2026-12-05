@@ -31,7 +31,7 @@ local _tAnswered = {};         -- players whose TableLink answered
 local _nNext = 0;
 local _nTicks = 0;
 local _nChecks = 0;
-local _tWalked = setmetatable({}, { __mode = "k" });
+local _tWalked = {};            -- windows and controls already hooked (FGU has no setmetatable)
 
 function onInit()
 	-- Host and clients: clients answer pings, the host hears the answers.

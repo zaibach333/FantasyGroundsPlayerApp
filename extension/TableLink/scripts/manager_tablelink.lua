@@ -90,7 +90,7 @@ function onTabletopInit()
 	TableLinkActions.start();
 	TableLinkRR.start();
 	TableLinkLibrary.start();
-	TableLinkWake.start();
+	TableLink.wake("start");
 
 	-- Baseline: commands already in the inbox from before this session are skipped.
 	TableLink.beginBatch();
@@ -255,7 +255,16 @@ function onWakeup()
 	end
 	_bDirty = true; -- the wake-up count changed; the companion uses it to confirm its nudge
 	TableLink.endBatch();
-	TableLinkWake.kick();
+	TableLink.wake("kick");
+end
+
+-- Calls into tablelink_wake.lua, which is optional: if it failed to load,
+-- the Shift nudge still works.
+function wake(sFn)
+	local fn = TableLinkWake and TableLinkWake[sFn];
+	if type(fn) == "function" then
+		pcall(fn);
+	end
 end
 
 -- Something other than the nudge woke FGU's Lua (tablelink_wake.lua). Not
@@ -490,7 +499,9 @@ function showStatus()
 			table.insert(tLines, string.format("  %s: %s", tostring(tDevice.name), tostring(tDevice.actors or "")));
 		end
 	end
-	table.insert(tLines, TableLinkWake.describe());
+	if TableLinkWake and TableLinkWake.describe then
+		table.insert(tLines, TableLinkWake.describe());
+	end
 	table.insert(tLines, "Supported actions: " .. TableLinkActions.describeSupport());
 	ChatManager.SystemMessage(table.concat(tLines, "\n"));
 end

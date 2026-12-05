@@ -25,6 +25,9 @@ GLOBAL_SCRIPTS = [
     ("TableLink", "manager_tablelink.lua"),
 ]
 OUTBOX = "C:/FG/TableLink_outbox.json"
+# Not available to scripts in FGU (found the hard way: setmetatable).
+MISSING_IN_FGU = ["setmetatable", "getmetatable", "rawget", "rawset", "rawequal", "load", "loadstring",
+                  "loadfile", "dofile", "require", "collectgarbage", "io", "debug"]
 SNAPSHOT = "C:/FG/TableLink_snapshot.json"
 
 
@@ -40,8 +43,12 @@ class Harness:
         envs = []
         # Each FGU global script runs in its own environment; its globals are
         # reachable from other scripts as ScriptName.fn.
+        # Like FGU's sandbox, scripts don't get these Lua basics.
+        hide = self.lua.eval("function(E, names) for _, n in ipairs(names) do E[n] = false end end")
+        hide(self.E, self.lua.table_from(MISSING_IN_FGU))
         for name, file in GLOBAL_SCRIPTS:
-            env = self.lua.eval("function(E) return setmetatable({}, { __index = E }) end")(self.E)
+            env = self.lua.eval("""function(E) return setmetatable({}, { __index = function(_, k)
+                local v = E[k]; if v == false then return nil end; return v end }) end""")(self.E)
             self.E[name] = env
             chunk = lua_globals.load(
                 (SCRIPTS / file).read_text(encoding="latin-1"), "@" + file, "t", env)
