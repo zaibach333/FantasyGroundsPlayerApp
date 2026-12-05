@@ -10,6 +10,7 @@ to the program or inside it); the regular companion never serves pages.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import sys
 from pathlib import Path
@@ -35,6 +36,23 @@ TYPES = {
     ".bin": "application/octet-stream",
     ".frag": "application/octet-stream",
 }
+
+
+def share_links(addresses: list[str], port: int) -> tuple[str, list[str]]:
+    """(the link to give players, other links). Home-network addresses
+    (192.168.x, 10.x, 172.16-31.x) come first; VPN, Tailscale (100.64/10) and
+    link-local addresses are only "other": players on the Wi-Fi can't use them."""
+    def home(a: str) -> bool:
+        try:
+            ip = ipaddress.ip_address(a)
+        except ValueError:
+            return False
+        return ip.is_private and not ip.is_link_local and not ip.is_loopback
+    ordered = [a for a in addresses if home(a)] + [a for a in addresses if not home(a)]
+    links = [f"http://{a}:{port}" for a in ordered]
+    if not links:
+        return f"http://(this PC's address):{port}", []
+    return links[0], links[1:]
 
 
 def bundled_web_root() -> Path | None:

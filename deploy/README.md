@@ -27,7 +27,7 @@ GitHub releases have the player apps and the extension, plus a "Host" zip per GM
 
    The companion window shows the address devices connect to (for example `192.168.1.20:8765`) and the **pairing PIN** players enter the first time.
 
-   **Players without the app:** run `FGUTableLink-Companion-Web` instead. It does everything the plain companion does and also shows **Browsers open** `http://192.168.1.20:8765`. Players open that in any browser on the same Wi-Fi. Only run one of the two companions.
+   **Players without the app:** run `FGUTableLink-Companion-Web` instead. It does everything the plain companion does and also shows a **Share link** such as `http://192.168.1.20:8765`. Players open that in any browser on the same Wi-Fi. Only run one of the two companions.
 4. Load the campaign. Typing `/tablelink` in FGU's chat shows the status.
 
 During play, **keep FGU as the active window** on the GM's computer. FGU picks up actions from devices when the companion briefly taps the Shift key, and that only reaches FGU while it is the window in front. If FGU is behind another window, actions wait until you click back into FGU (FGU ignores the keyboard and mouse while it's in the background). Moving the mouse over FGU, chat arriving or dice landing also brings them in, within a second.
@@ -40,7 +40,7 @@ During play, **keep FGU as the active window** on the GM's computer. FGU picks u
 - **Windows:** unzip `FGUTableLink-Windows.zip` anywhere and run `FGUTableLink.exe`. Keep the other files next to it.
 - **macOS:** unzip `FGUTableLink-macOS.zip` and move `FGUTableLink.app` to Applications. The first time, right-click it and choose **Open** (it isn't notarized).
 - **Linux:** unpack `FGUTableLink-Linux.tar.gz` and run `./FGUTableLink`.
-- **Web browser:** nothing to install, if the GM runs `FGUTableLink-Companion-Web`. Open the `http://` address it shows under "Browsers open". The GM's computer is already listed. Add it to your home screen if you like.
+- **Web browser:** nothing to install, if the GM runs `FGUTableLink-Companion-Web`. Open the **Share link** it shows (an `http://` address). The GM's computer is already listed. Add it to your home screen if you like.
 
 Then:
 

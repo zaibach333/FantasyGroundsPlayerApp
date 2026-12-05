@@ -28,7 +28,7 @@ from tablelink.hub import Hub
 from tablelink.images import ImageResolver
 from tablelink.nudge import Nudger, test_nudge
 from tablelink.server import DISCOVERY_PORT, local_addresses, run_discovery, run_server
-from tablelink.webapp import WebApp, bundled_web_root
+from tablelink.webapp import WebApp, bundled_web_root, share_links
 
 log = logging.getLogger("tablelink")
 
@@ -155,8 +155,10 @@ async def main_async(args) -> int:
     addrs = ", ".join(f"{a}:{args.port}" for a in local_addresses()) or f"(this PC):{args.port}"
     print(f"  Devices connect : {addrs}")
     if web:
-        links = "  ".join(f"http://{a}:{args.port}" for a in local_addresses()) or f"http://(this PC):{args.port}"
-        print(f"  Browsers open   : {links}")
+        share, others = share_links(local_addresses(), args.port)
+        print(f"  Share link      : {share}   <- players open this in a browser")
+        if others:
+            print(f"  Other addresses : {'  '.join(others)}")
     print(f"  Pairing PIN     : {pin if pin else 'not required'}")
     print(f"  Layout packs    : {', '.join(sorted(layouts)) or 'none found'}")
     print(f"  Paired devices  : {len(registry.devices)}")

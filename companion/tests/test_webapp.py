@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from test_hub import Rig  # noqa: E402
 
 from tablelink.server import run_server  # noqa: E402
-from tablelink.webapp import WebApp  # noqa: E402
+from tablelink.webapp import WebApp, share_links  # noqa: E402
 
 
 @pytest.fixture
@@ -77,3 +77,10 @@ def test_page_and_devices_share_the_port(tmp_path, site):
     page, reply = asyncio.run(scenario())
     assert page == b"<title>FGUTableLink</title>"
     assert reply["t"] in ("welcome", "need_pin")
+
+
+def test_share_link_is_the_home_network_address():
+    assert share_links(["100.95.96.30", "192.168.1.3", "169.254.1.2"], 8765) == (
+        "http://192.168.1.3:8765", ["http://100.95.96.30:8765", "http://169.254.1.2:8765"])
+    assert share_links(["10.0.0.5"], 9000) == ("http://10.0.0.5:9000", [])
+    assert share_links([], 8765)[0].startswith("http://(this PC")

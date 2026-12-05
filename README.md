@@ -79,7 +79,7 @@ Each system also has a **Host-Web** zip (`FGUTableLink-Host-Web-<version>-window
 - **Windows:** unzip `FGUTableLink-Windows.zip` and run `FGUTableLink.exe` (keep the other files next to it).
 - **macOS:** unzip, move `FGUTableLink.app` to Applications, then right-click → **Open** the first time (not notarized).
 - **Linux:** unpack `FGUTableLink-Linux.tar.gz` and run `./FGUTableLink`.
-- **Web browser** (when the GM runs `FGUTableLink-Companion-Web`): open the address it shows under "Browsers open", e.g. `http://192.168.1.20:8765`. The GM's computer is already in the list. Each browser pairs once, like a device.
+- **Web browser** (when the GM runs `FGUTableLink-Companion-Web`): open its **Share link**, e.g. `http://192.168.1.20:8765`. The GM's computer is already in the list. Each browser pairs once, like a device.
 
 Join the GM's Wi-Fi and open the app:
 
