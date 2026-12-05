@@ -185,6 +185,7 @@ class FakeFGU:
         self.data_dir = Path(data_dir)
         self.store = store
         self.ruleset = ruleset
+        self.campaign = ""          # sent in hello when set (FGU's campaign folder)
         self.session = uuid.uuid4().hex
         self.events: list[str] = []
         self.seq = 0
@@ -245,7 +246,7 @@ class FakeFGU:
     # --- lifecycle
 
     def start(self) -> None:
-        self.emit({"type": "hello", "ruleset": self.ruleset, "version": 1,
+        self.emit({"type": "hello", "ruleset": self.ruleset, "version": 1, "campaign": self.campaign,
                    "kinds": ["attack", "damage", "power", "cast", "skill", "save", "check", "init", "death", "dice",
                              "npcpower", "npcskill", "shapeshift"]})
         self.snapshot(["charsheet", "combattracker", "partysheet"])

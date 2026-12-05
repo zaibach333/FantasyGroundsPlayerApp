@@ -108,9 +108,13 @@ class Harness:
         s("partysheet.treasureparcelitemlist.id-00001.name", "string", "Potion of Healing")
         s("partysheet.treasureparcelitemlist.id-00001.count", "number", 3)
 
+    companion = "0.2.0"
+    session = "c1"
+
     def publish(self):
         self.T.inbox = json.dumps({
-            "version": 1, "session": "c1", "updated": time.time(), "running": True,
+            "version": 1, "session": self.session, "updated": time.time(), "running": True,
+            "companion": self.companion,
             "lastseq": self.cmd_seq, "commands": self.commands,
         })
 
@@ -135,6 +139,28 @@ class Harness:
 
     def snapshot(self):
         return json.loads(self.T.files[SNAPSHOT])
+
+
+class CompanionVersionTests(unittest.TestCase):
+    def system(self, h):
+        return h._py(h.T.system)
+
+    def test_up_to_date_companion_says_nothing(self):
+        h = Harness()
+        self.assertFalse([m for m in self.system(h) if "Companion" in m])
+
+    def test_old_companion_reminder_once_per_run(self):
+        h = Harness()
+        h.companion = "0.1.0"
+        h.session = "c2"
+        h.publish()
+        h.E.TableLink.onWakeup()
+        h.E.TableLink.onWakeup()
+        warnings = [m for m in self.system(h) if "Companion" in m]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("version 0.1.0", warnings[0])
+        self.assertTrue(h.E.TableLink.isOlderVersion("0.1.9", "0.2.0"))
+        self.assertFalse(h.E.TableLink.isOlderVersion("0.10.0", "0.2.0"))
 
 
 class ExportTests(unittest.TestCase):

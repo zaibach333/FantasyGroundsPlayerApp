@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -31,6 +32,36 @@ class Settings {
       _prefs.setString('token:$address', token);
   void clearToken(String address) => _prefs.remove('token:$address');
 
+  /// Stay connected: rejoin the table by itself (when the app starts again,
+  /// comes back from the background or the Wi-Fi drops) and take back the
+  /// characters this device was playing.
+  bool get stayConnected => _prefs.getBool('stayConnected') ?? true;
+  set stayConnected(bool v) => _prefs.setBool('stayConnected', v);
+
+  /// The table to rejoin at start-up: '' after leaving it on purpose.
+  String get resumeAddress => _prefs.getString('resumeAddress') ?? '';
+  set resumeAddress(String v) => _prefs.setString('resumeAddress', v);
+
+  /// What this device last played at a table: the campaign ('' if unknown)
+  /// and its characters (path -> name, so a path that now belongs to someone
+  /// else is not taken back).
+  ({String campaign, Map<String, String> actors}) playedAt(String address) {
+    try {
+      final m = jsonDecode(_prefs.getString('played:$address') ?? '{}');
+      if (m is Map) {
+        final a = m['actors'];
+        return (
+          campaign: '${m['campaign'] ?? ''}',
+          actors: {if (a is Map) for (final e in a.entries) '${e.key}': '${e.value}'},
+        );
+      }
+    } catch (_) {}
+    return (campaign: '', actors: const {});
+  }
+
+  void setPlayedAt(String address, String campaign, Map<String, String> actors) =>
+      _prefs.setString('played:$address', jsonEncode({'campaign': campaign, 'actors': actors}));
+
   /// Enter physical dice results on this device instead of FGU rolling them.
   bool get ownDice => _prefs.getBool('ownDice') ?? false;
   set ownDice(bool v) => _prefs.setBool('ownDice', v);
@@ -42,6 +73,10 @@ class Settings {
   /// Dice shadows tumble across the screen when a roll is sent.
   bool get diceShadows => _prefs.getBool('diceShadows') ?? true;
   set diceShadows(bool v) => _prefs.setBool('diceShadows', v);
+
+  /// Show "Healed" / "Damaged" when the shown character's hit points change.
+  bool get hpPopups => _prefs.getBool('hpPopups') ?? true;
+  set hpPopups(bool v) => _prefs.setBool('hpPopups', v);
 
   bool get darkMode => _prefs.getBool('darkMode') ?? true;
   set darkMode(bool v) => _prefs.setBool('darkMode', v);

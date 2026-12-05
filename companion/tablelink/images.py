@@ -10,6 +10,7 @@ Modules in FGU's encrypted vault can't be read; those tokens just show no image.
 
 from __future__ import annotations
 
+import html
 import logging
 import re
 import zipfile
@@ -34,6 +35,15 @@ def sniff_mime(data: bytes) -> str | None:
                 continue
             return mime
     return None
+
+
+def _read_text(path: Path, limit: int = 64 * 1024 * 1024) -> str:
+    try:
+        if path.is_file() and path.stat().st_size <= limit:
+            return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        pass
+    return ""
 
 
 def _safe_rel(path: str) -> str | None:
@@ -64,23 +74,42 @@ class ImageResolver:
             self._cache.clear()
             log.info("Campaign folder: %s", name)
 
-    def guess_campaign(self, char_ids: list[str]) -> None:
-        """FGU doesn't tell us the campaign; pick the folder whose portraits
-        match the synced characters best (newest wins a tie)."""
-        if self.campaign or not char_ids:
+    def reset(self, name: str = "") -> None:
+        """FGU loaded a campaign (maybe another one): forget the old folder and
+        every cached image, since the same keys (portrait_id-00001_token) now
+        mean other pictures."""
+        self.campaign = ""
+        self._cache.clear()
+        self.set_campaign(name)
+
+    def guess_campaign(self, chars: dict[str, str] | list[str]) -> None:
+        """FGU doesn't always tell us the campaign; pick the folder that best
+        matches the synced characters: their names in its db.xml, then their
+        portraits (every campaign has an id-00001, so names count for more),
+        newest folder winning a tie. `chars`: {id: name} (or just ids)."""
+        if self.campaign or not chars:
             return
+        if not isinstance(chars, dict):
+            chars = {cid: "" for cid in chars}
         root = self.data_dir / "campaigns"
         best: tuple[int, float, str] | None = None
         try:
             folders = [d for d in root.iterdir() if d.is_dir()]
         except OSError:
             return
+        names = {f">{html.escape(n, quote=False)}<" for n in chars.values() if n}
         for d in folders:
+            score = 0
             portraits = d / "portraits"
-            if not portraits.is_dir():
-                continue
-            names = {p.stem for p in portraits.iterdir()}
-            score = sum(1 for cid in char_ids if cid in names)
+            if portraits.is_dir():
+                try:
+                    stems = {p.stem for p in portraits.iterdir()}
+                except OSError:
+                    stems = set()
+                score += sum(1 for cid in chars if cid in stems)
+            if names:
+                text = _read_text(d / "db.xml")
+                score += 3 * sum(1 for n in names if n in text)
             if score == 0:
                 continue
             try:

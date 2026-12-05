@@ -13,13 +13,14 @@ FGU's Lua has no sockets or timers. The two sides talk through files instead; th
 The companion rewrites the whole file atomically on every change, then taps **Shift** while FGU is the foreground window. The extension polls the file on the `onShift`, `onControl` and `onAlt` input events.
 
 ```json
-{"version":1, "session":"<companion run id>", "updated":1764460000.1, "running":true, "lastseq":12,
+{"version":1, "session":"<companion run id>", "companion":"0.2.0", "updated":1764460000.1, "running":true, "lastseq":12,
  "devices":[{"name":"Sam's tablet","actors":"Ruven"}],
  "commands":[{"seq":12, "id":"d7", "time":1764460000.0, "type":"perform", "device":"Sam's tablet", ...}]}
 ```
 
 - The last 50 commands are kept.
 - A new `session` restarts the `seq` numbering.
+- `companion` is the companion's version. Once per companion session, the extension posts a reminder in the GM's chat if the companion is older than the extension, or if the field is missing.
 - On FGU's first read, commands older than 30 seconds are skipped, so nothing queued while FGU was closed is replayed.
 
 | type | fields | does |
@@ -144,7 +145,8 @@ Every message is a JSON object with a `t` (type) field.
 | t | fields |
 |---|---|
 | `auth` | `need: "pin"`, `error?` |
-| `welcome` | `device, actors, token?, server, status {fgu, synced, ruleset, kinds[]}` |
+| `welcome` | `device, actors, token?, server {name, version}, status {fgu, synced, ruleset, kinds[], campaign}` |
+| `status` | the same fields as `welcome.status`. Sent whenever they change, for example when FGU syncs or loads another campaign. `campaign` is the loaded campaign folder, or `''` if it isn't known. When it changes, devices drop cached images and library records, because keys such as `portrait_id-00001_token` now mean other pictures |
 | `layouts` | `ruleset, pack, generic` |
 | `characters` | `list[{path, name, token, holders[]}]`, `companions[...]` (claimable friendly CT creatures) |
 | `loot` | `items[{path, name, count, type}]` (party sheet inventory; unidentified items show their non-ID name) |
@@ -165,9 +167,13 @@ Every message is a JSON object with a `t` (type) field.
 
 If a device disconnects and doesn't come back within 60 seconds, the companion frees its characters.
 
+The campaign comes from FGU's `hello`. If `hello` doesn't name it, the companion guesses: it picks the campaign folder whose `db.xml` contains the synced characters' names, then the one whose portraits match. When the campaign differs from the one saved in `devices.json` → `campaign`, the companion frees every device's characters, because `charsheet.id-00001` is someone else now. It also clears its chat, handouts and library caches.
+
+With *Stay connected* on, the app remembers which characters it plays at each address, by path and name, together with the campaign. When it rejoins and the companion has freed them, it claims them again with `claim`. It skips any character whose name or campaign no longer matches, or that someone else holds.
+
 A device's actors (`welcome.actors`, `actors`) are the ones it took, plus:
 - **Shapeshifted forms:** with the Polymorphism extension, a form's CT entry has `polymorphism_originator` = the character. The player CT view marks it `form: true`, with `record` = the character.
-- **Linked companions:** companions linked to its characters, remembered by the companion's NPC record and saved in `devices.json` → `companion_links`.
+- **Linked companions:** companions linked to its characters, remembered by the companion's NPC record and saved per campaign in `devices.json` → `campaign_links`.
 
 The companion sends a new `actors` message whenever this set changes.
 

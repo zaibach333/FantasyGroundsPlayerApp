@@ -28,16 +28,20 @@ class _TableLinkAppState extends State<TableLinkApp> {
   @override
   void initState() {
     super.initState();
-    // Closing the app frees this device's characters. (If the OS kills the app
-    // without warning, the companion frees them after 60 seconds instead.)
+    // Closing the app frees this device's characters, unless "Stay connected"
+    // is on: then it just hangs up, and the next start rejoins the table and
+    // takes them back. (If the OS kills the app without warning, the
+    // companion frees them after 60 seconds.)
     _lifecycle = AppLifecycleListener(
       onExitRequested: () async {
-        widget.link.disconnect();
+        widget.link.leaveApp();
         await Future<void>.delayed(const Duration(milliseconds: 200));  // let the message go out
         return AppExitResponse.exit;
       },
-      onDetach: widget.link.disconnect,
+      onDetach: widget.link.leaveApp,
+      onResume: widget.link.wake,
     );
+    widget.link.resume();
   }
 
   @override

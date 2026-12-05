@@ -141,6 +141,11 @@ class Hub:
         self._followable: dict[Client, set[str]] = {}   # records a device may open via links it was shown
         self._record_pictures: dict[Client, set[str]] = {}   # images in records a device was shown
         self.handouts: deque[dict] = deque(maxlen=HANDOUTS_KEPT)   # records/pictures the GM shared
+        self.campaign = ""                  # the campaign FGU has loaded ('' if unknown)
+        self._hello_campaign = ""           # its name, when FGU's hello said it
+        self._campaign_session: str | None = None
+        self._campaign_pending = True       # work out the campaign at the next sync
+        self._status_last: dict | None = None
 
     # ------------------------------------------------------------------ FGU side
 
@@ -157,10 +162,18 @@ class Hub:
                 log.info("FGU session changed or journal gap; resyncing.")
             self.synced = False
             self.prompts.clear()
+            if self.outbox.session != self._campaign_session:
+                # FGU (re)loaded a campaign, maybe another one.
+                self._campaign_session = self.outbox.session
+                self._hello_campaign = ""
+                self._campaign_pending = True
         self.handle_events(events)
         if not self.synced:
             self.request_resync()
+        elif self._campaign_pending:
+            self.settle_campaign()
         self.tick()
+        self.broadcast_status()
 
     def request_resync(self) -> None:
         now = self.clock()
@@ -232,8 +245,8 @@ class Hub:
                 self.ruleset = str(ev.get("ruleset") or self.ruleset)
                 if ev.get("kinds"):
                     self.set_kinds([str(k) for k in ev["kinds"]])
-                if self.images and ev.get("campaign"):
-                    self.images.set_campaign(str(ev["campaign"]))
+                self._hello_campaign = str(ev.get("campaign") or "")
+                self._campaign_pending = True
         for c, ops in patches.items():
             c.send({"t": "patch", "ops": ops})
         if ct_dirty:
@@ -264,8 +277,7 @@ class Hub:
             self.resync_requested_at = None
             log.info("Synced with FGU (%s): %d characters.", self.ruleset or "unknown ruleset",
                      len(self.store.children("charsheet")))
-            if self.images:
-                self.images.guess_campaign(list(self.store.children("charsheet")))
+            self.settle_campaign()
         for c in self.authed_clients():
             for actor in c.last_actors:
                 if any(under(actor, r) for r in roots):
@@ -275,6 +287,51 @@ class Hub:
             self.request_extras(actor)
         self.refresh_actor_sets()
         return True
+
+    def settle_campaign(self) -> None:
+        """After syncing with a new FGU session: find out which campaign is
+        loaded. Image keys (portrait_id-00001_token) and character paths
+        (charsheet.id-00001) mean other things in another campaign, so a
+        change frees everyone's characters and drops what was cached."""
+        self._campaign_pending = False
+        name = self._hello_campaign
+        if self.images:
+            self.images.reset(name)
+            if not self.images.campaign:
+                self.images.guess_campaign({k: str(_v(n, "name", "") or "")
+                                            for k, n in self.store.children("charsheet").items()
+                                            if isinstance(n, dict)})
+            name = self.images.campaign or name
+        changed = name != self.campaign
+        self.campaign = name
+        if self.registry.set_campaign(name):
+            log.info("Campaign changed to %s; freeing everyone's characters.", name)
+            for dev in list(self.registry.devices.values()):
+                self.release_all(dev, notify=False)
+            self._release_at.clear()
+            self.broadcast_characters(force=True)
+        if changed and name:
+            self.chat.clear()
+            self.handouts.clear()
+            self.actor_actions.clear()
+            self.action_texts.clear()
+            self.shape_info.clear()
+            self._followable.clear()
+            self._record_pictures.clear()
+            self.library = LibraryCache(self.outbox.path.parent)
+            for c in self.authed_clients():
+                c.send({"t": "chat", "msgs": [], "history": True})
+                c.send({"t": "handouts", "list": []})
+        self.broadcast_status()
+
+    def broadcast_status(self) -> None:
+        """Tell devices when FGU connects, syncs or changes campaign."""
+        st = self.status()
+        if st == self._status_last:
+            return
+        self._status_last = st
+        for c in self.authed_clients():
+            c.send({"t": "status", **st})
 
     def tag_for(self, dev: Device) -> str:
         """The name FGU tags this device's rolls with ("[via NAME]"); made
@@ -535,7 +592,7 @@ class Hub:
 
     def status(self) -> dict:
         return {"fgu": self.outbox.session is not None, "synced": self.synced, "ruleset": self.ruleset,
-                "kinds": self.kinds}
+                "kinds": self.kinds, "campaign": self.campaign}
 
     def visible_tokens(self, dev: Device) -> set[str]:
         """Token keys a device may fetch: what its views show."""

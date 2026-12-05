@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
+      - name: Version numbers all match
+        run: python tools/check_version.py
       - run: python -m pip install -r companion/requirements-dev.txt
       - name: Extension (Lua) and companion tests
         run: python -m pytest extension/tests companion/tests -q

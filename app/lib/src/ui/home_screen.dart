@@ -216,6 +216,7 @@ class _HomeScreenState extends State<HomeScreen> {
       link: link,
       child: RollResultOverlay(
         link: link,
+        actor: a,
         child: DragScope(
           status: _drag,
           child: LayoutBuilder(
@@ -316,6 +317,10 @@ class _HomeScreenState extends State<HomeScreen> {
             link.setVibrate(!link.settings.vibrate);
           case 'shadows':
             link.setDiceShadows(!link.settings.diceShadows);
+          case 'hp':
+            link.setHpPopups(!link.settings.hpPopups);
+          case 'stay':
+            link.setStayConnected(!link.settings.stayConnected);
           case 'disconnect':
             link.disconnect();
           case 'forget':
@@ -341,6 +346,16 @@ class _HomeScreenState extends State<HomeScreen> {
           value: 'shadows',
           checked: link.settings.diceShadows,
           child: const Text('Dice shadows and results'),
+        ),
+        CheckedPopupMenuItem(
+          value: 'hp',
+          checked: link.settings.hpPopups,
+          child: const Text('Show healed / damaged'),
+        ),
+        CheckedPopupMenuItem(
+          value: 'stay',
+          checked: link.settings.stayConnected,
+          child: const Text('Stay connected'),
         ),
         const PopupMenuItem(value: 'disconnect', child: Text('Disconnect')),
         const PopupMenuItem(
