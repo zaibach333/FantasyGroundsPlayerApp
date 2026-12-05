@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'format.dart';
+import 'platform/link_socket.dart';
 import 'settings.dart';
 import 'tree.dart';
 
@@ -356,7 +356,7 @@ class TableLink extends ChangeNotifier {
     return null;
   }
 
-  WebSocket? _ws;
+  LinkSocket? _ws;
   int _nextCmd = 1;
   bool _wantConnected = false;
   Timer? _retry;
@@ -461,15 +461,14 @@ class TableLink extends ChangeNotifier {
     lastError = null;
     notifyListeners();
     try {
-      final ws = await WebSocket.connect('ws://$address').timeout(const Duration(seconds: 6));
+      final ws = await LinkSocket.connect('ws://$address', timeout: const Duration(seconds: 6));
       if (gen != _socketGen || !_wantConnected) {
         ws.close();   // a newer connect (or a disconnect) happened while this one was opening
         return;
       }
-      ws.pingInterval = const Duration(seconds: 15);
       _ws = ws;
       _retryDelay = 1;
-      ws.listen(_onData, onDone: () => _onClosed(gen), onError: (_) => _onClosed(gen), cancelOnError: true);
+      ws.listen(_onData, onDone: () => _onClosed(gen));
       _send({
         't': 'hello',
         'proto': 1,
@@ -489,7 +488,7 @@ class TableLink extends ChangeNotifier {
   String get deviceName {
     final n = settings.deviceName;
     if (n.isNotEmpty) return n;
-    return Platform.isAndroid ? 'Tablet' : Platform.localHostname;
+    return defaultDeviceName();
   }
 
   void _onClosed(int gen) {

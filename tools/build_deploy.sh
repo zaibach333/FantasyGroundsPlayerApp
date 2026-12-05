@@ -45,5 +45,14 @@ if [ $SKIP_APP -eq 0 ]; then
   else
     tar -C build/linux/x64/release/bundle -czf "$DEPLOY/app/FGUTableLink-$OSNAME.tar.gz" .
   fi
+  # The companion again, also hosting the app for browsers.
+  flutter build web --release --no-web-resources-cdn
+  rm -rf "$ROOT/build/web" && cp -R build/web "$ROOT/build/web"
+  find "$ROOT/build/web" -name '*.symbols' -delete
+  (cd "$ROOT/companion" && "$PY" -m PyInstaller --noconfirm --clean --onefile --console \
+    --name "FGUTableLink-Companion-Web-$OS" --add-data "$ROOT/layouts:layouts" --add-data "$ROOT/build/web:web" \
+    --icon "$ROOT/companion/icon.png" --distpath "$ROOT/build/dist" --workpath "$ROOT/build/pyi-web" \
+    --specpath "$ROOT/build" tablelink_companion.py)
+  cp "$ROOT/build/dist/FGUTableLink-Companion-Web-$OS" "$DEPLOY/companion/"
 fi
 echo "Done:"; find "$DEPLOY" -type f | sort

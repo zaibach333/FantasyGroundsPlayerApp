@@ -28,6 +28,7 @@ from tablelink.hub import Hub
 from tablelink.images import ImageResolver
 from tablelink.nudge import Nudger, test_nudge
 from tablelink.server import DISCOVERY_PORT, local_addresses, run_discovery, run_server
+from tablelink.webapp import WebApp, bundled_web_root
 
 log = logging.getLogger("tablelink")
 
@@ -74,6 +75,11 @@ def parse_args(argv=None):
     p.add_argument("--ruleset", default="5E", help="Ruleset name the --fake-fgu simulator reports (default 5E)")
     p.add_argument("--nudge-method", help="Force one way of sending the Shift nudge")
     p.add_argument("--test-nudge", action="store_true", help="Check that the Shift nudge reaches FGU, then exit")
+    web = p.add_mutually_exclusive_group()
+    web.add_argument("--web", type=Path, metavar="DIR",
+                     help="Host the player app for browsers from this web build folder (app/build/web)")
+    web.add_argument("--no-web", action="store_true",
+                     help="Don't host the player app for browsers (FGUTableLink-Companion-Web)")
     p.add_argument("--forget-devices", action="store_true", help="Unpair all devices, then exit")
     p.add_argument("-v", "--verbose", action="store_true")
     p.add_argument("--version", action="version", version=f"FGUTableLink-Companion {__version__}")
@@ -136,12 +142,20 @@ async def main_async(args) -> int:
         images = ImageResolver(campaign_dir.parent.parent)
         images.set_campaign(campaign_dir.name)
     hub = Hub(inbox, outbox, registry, layouts, pin=pin, server_name=name, images=images)
+    web_root = None if args.no_web else (args.web or bundled_web_root())
+    if web_root and not (Path(web_root) / "index.html").is_file():
+        log.error("No web app in %s (build it with: flutter build web)", web_root)
+        return 2
+    web = WebApp(Path(web_root)) if web_root else None
     inbox.heartbeat()
 
     print(f"\nFGUTableLink-Companion {__version__}  -  '{name}'")
     print(f"  FGU data folder : {data_dir}")
     addrs = ", ".join(f"{a}:{args.port}" for a in local_addresses()) or f"(this PC):{args.port}"
     print(f"  Devices connect : {addrs}")
+    if web:
+        links = "  ".join(f"http://{a}:{args.port}" for a in local_addresses()) or f"http://(this PC):{args.port}"
+        print(f"  Browsers open   : {links}")
     print(f"  Pairing PIN     : {pin if pin else 'not required'}")
     print(f"  Layout packs    : {', '.join(sorted(layouts)) or 'none found'}")
     print(f"  Paired devices  : {len(registry.devices)}")
@@ -151,7 +165,7 @@ async def main_async(args) -> int:
     print("  Press Ctrl+C to stop.\n")
 
     tasks = [
-        asyncio.create_task(run_server(hub, "0.0.0.0", args.port)),
+        asyncio.create_task(run_server(hub, "0.0.0.0", args.port, web)),
         asyncio.create_task(run_discovery(name, args.port, DISCOVERY_PORT)),
         asyncio.create_task(poll_loop(hub, inbox)),
     ]

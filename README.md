@@ -3,7 +3,7 @@
 **Player devices for Fantasy Grounds Unity at a real table.** The GM runs Fantasy Grounds Unity (FGU) on one computer. Every player uses a phone, tablet or laptop as their character sheet, with the combat tracker and chat beside it. Players tap an attack, skill or spell, or drag it onto a creature in the combat tracker. **The GM's FGU makes every roll**, with all of the ruleset's own modifiers, effects, advantage, targeting and damage. The chat shows it under the character's name, tagged with the device: `[via Sam's tablet]`.
 
 ```
- Player app (Android / Windows / macOS / Linux)
+ Player app (Android / Windows / macOS / Linux / web browser)
         │  Wi-Fi
         ▼
  FGUTableLink-Companion  (GM's computer)  ── files + Shift nudge ──▶  TableLink.ext  (inside FGU)
@@ -38,6 +38,8 @@ Get everything from the [latest release](../../releases/latest).
 | macOS 12+, Intel | `FGUTableLink-Host-<version>-macos-x86_64.zip` | **Experimental** |
 | Linux x86-64 | `FGUTableLink-Host-<version>-linux-x86_64.zip` | **Experimental** |
 
+Each system also has a **Host-Web** zip (`FGUTableLink-Host-Web-<version>-windows.zip` and so on). Its companion, `FGUTableLink-Companion-Web`, works the same and also hosts the player app, so players can join from a web browser with nothing to install. Use it instead of the plain one if you want that.
+
 **Players:**
 
 | Device | File |
@@ -46,6 +48,7 @@ Get everything from the [latest release](../../releases/latest).
 | Windows | `FGUTableLink-Windows.zip` |
 | macOS | `FGUTableLink-macOS.zip` |
 | Linux | `FGUTableLink-Linux.tar.gz` |
+| Any web browser | Nothing: open the `http://` address the GM's **-Web** companion shows |
 
 `SHA256SUMS.txt` lists a checksum for every file, and each release has signed build provenance.
 
@@ -72,6 +75,7 @@ Get everything from the [latest release](../../releases/latest).
 - **Windows:** unzip `FGUTableLink-Windows.zip` and run `FGUTableLink.exe` (keep the other files next to it).
 - **macOS:** unzip, move `FGUTableLink.app` to Applications, then right-click → **Open** the first time (not notarized).
 - **Linux:** unpack `FGUTableLink-Linux.tar.gz` and run `./FGUTableLink`.
+- **Web browser** (when the GM runs `FGUTableLink-Companion-Web`): open the address it shows under "Browsers open", e.g. `http://192.168.1.20:8765`. The GM's computer is already in the list. Each browser pairs once, like a device.
 
 Join the GM's Wi-Fi and open the app:
 
@@ -107,6 +111,10 @@ cd app; flutter test; cd ..
 # Try it without FGU (demo party), then run the app against it
 companion\.venv\Scripts\python companion\tablelink_companion.py --fake-fgu demo --no-pin
 cd app; flutter run -d windows
+
+# The web app: build it, then let the companion host it (open http://localhost:8765)
+cd app; flutter build web --no-web-resources-cdn; cd ..
+companion\.venv\Scripts\python companion\tablelink_companion.py --fake-fgu demo --no-pin --web app\build\web
 
 # Build the extension, companion, APK and Windows app into deploy\
 powershell -ExecutionPolicy Bypass -File tools\build_deploy.ps1
@@ -156,6 +164,7 @@ Locally the key lives in `secrets/` (gitignored: `upload.jks`, its passwords in 
 - macOS and Linux hosts are experimental. The extension is the same on every platform.
 - FGU must be the active window for device actions to arrive (see GM setup).
 - Tokens from encrypted official modules can't be shown on devices.
+- The web app only runs from the GM's `-Web` companion, over plain `http://` on the local network. A page on the internet (https) can't reach a LAN companion, and browsers can't search the network. Ordinary text works offline; emoji and non-Latin scripts load their fonts from Google's servers, so they need internet.
 
 ## License
 
