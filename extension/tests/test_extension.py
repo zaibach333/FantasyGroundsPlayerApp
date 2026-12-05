@@ -5,6 +5,7 @@ Run:  companion/.venv/Scripts/python -m pytest extension/tests
 """
 
 import json
+import re
 import time
 import unittest
 from pathlib import Path
@@ -108,7 +109,8 @@ class Harness:
         s("partysheet.treasureparcelitemlist.id-00001.name", "string", "Potion of Healing")
         s("partysheet.treasureparcelitemlist.id-00001.count", "number", 3)
 
-    companion = "0.2.0"
+    companion = re.search(r'__version__ = "([\d.]+)"', (HERE.parent.parent / "companion" / "tablelink" / "__init__.py")
+                          .read_text(encoding="utf-8")).group(1)   # an up-to-date companion
     session = "c1"
 
     def publish(self):
