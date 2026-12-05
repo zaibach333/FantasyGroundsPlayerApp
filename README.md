@@ -67,7 +67,11 @@ Each system also has a **Host-Web** zip (`FGUTableLink-Host-Web-<version>-window
    The companion shows the address devices connect to (e.g. `192.168.1.20:8765`) and the **pairing PIN** for new devices. If FGU's data folder isn't found, pass `--data-dir <folder>`.
 4. Load the campaign. `/tablelink` in FGU's chat shows the status.
 
-**Keep FGU as the active window during play.** FGU's Lua can't open network connections or run timers. So the companion hands actions to FGU through files in its data folder, then briefly taps **Shift** to wake it, and that only reaches FGU while it's the window in front. If FGU is behind another window, actions wait until you click back in. As a fallback, on Windows the companion pings FGU in the background by posting messages to its window, without touching your mouse, keyboard or focus. The extension also picks actions up (within a second) when the GM mouses over FGU, chat arrives or dice land, and keeps going on its own whenever a player is connected through FGU with TableLink installed. `FGUTableLink-Companion --test-wake` shows which background pings your FGU reacts to. `FGUTableLink-Companion --test-nudge` tries each way of sending Shift and reports which one reaches FGU.
+**Keep FGU as the active window during play.** FGU's Lua can't open network connections or run timers. So the companion hands actions to FGU through files in its data folder, then briefly taps **Shift** to wake it, and that only reaches FGU while it's the window in front. If FGU is behind another window, actions wait until you click back in. FGU ignores all keyboard and mouse input while it's in the background, so the companion can't wake it from behind. The extension also picks actions up (within a second) when the GM mouses over FGU, chat arrives or dice land.
+
+**Hybrid tables: a second FGU keeps things moving.** When a player is connected through FGU with TableLink installed (a remote player, or a PC showing the map on a table display), the two FGUs pass a tiny message back and forth. That keeps the GM's FGU awake, so device actions arrive within a second even while the GM's FGU is in the background. It's optional: with one FGU the Shift nudge works as before. `/tablelink` shows whether this "tick" is running.
+
+`FGUTableLink-Companion --test-nudge` tries each way of sending Shift and reports which one reaches FGU.
 
 ## Player setup
 

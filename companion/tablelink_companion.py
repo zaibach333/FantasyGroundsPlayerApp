@@ -3,7 +3,6 @@
     FGUTableLink-Companion                    normal use (finds FGU's data folder)
     FGUTableLink-Companion --fake-fgu demo    try the app without Fantasy Grounds
     FGUTableLink-Companion --test-nudge       check that the Shift nudge reaches FGU
-    FGUTableLink-Companion --test-wake        check which background pings wake FGU
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ from tablelink.fake_fgu import FakeFGU, demo_party, load_campaign
 from tablelink.fgu_link import CommandInbox, OutboxReader
 from tablelink.hub import Hub
 from tablelink.images import ImageResolver
-from tablelink.nudge import Nudger, test_nudge, test_wake
+from tablelink.nudge import Nudger, test_nudge
 from tablelink.server import DISCOVERY_PORT, local_addresses, run_discovery, run_server
 from tablelink.webapp import WebApp, bundled_web_root
 
@@ -76,8 +75,6 @@ def parse_args(argv=None):
     p.add_argument("--ruleset", default="5E", help="Ruleset name the --fake-fgu simulator reports (default 5E)")
     p.add_argument("--nudge-method", help="Force one way of sending the Shift nudge")
     p.add_argument("--test-nudge", action="store_true", help="Check that the Shift nudge reaches FGU, then exit")
-    p.add_argument("--test-wake", action="store_true",
-                   help="Check which background pings wake FGU while it's behind other windows, then exit")
     web = p.add_mutually_exclusive_group()
     web.add_argument("--web", type=Path, metavar="DIR",
                      help="Host the player app for browsers from this web build folder (app/build/web)")
@@ -127,8 +124,6 @@ async def main_async(args) -> int:
 
     if args.test_nudge:
         return await test_nudge(outbox, method=args.nudge_method)
-    if args.test_wake:
-        return await test_wake(outbox, inbox)
 
     registry = DeviceRegistry(config_dir() / "devices.json")
     if args.forget_devices:

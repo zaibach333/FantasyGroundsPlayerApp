@@ -19,6 +19,10 @@ class FakeKeys:
 
     methods = ["fake"]
 
+    def __init__(self):
+        self.taps = 0
+        self.foreground = False
+
     def problem(self):
         return None
 
@@ -30,21 +34,6 @@ class FakeKeys:
 
     def user_holding_shift(self):
         return False
-
-    background_methods = ["a", "b"]
-
-    def __init__(self):
-        self.taps = 0
-        self.foreground = False
-        self.posted = []
-        self.reacts_to = set()      # background methods FGU "reacts" to
-        self.on_react = None
-
-    async def background_wake(self, method):
-        self.posted.append(method)
-        if method in self.reacts_to and self.on_react:
-            self.on_react()
-        return True
 
     def shift(self, down, method):
         if down:
@@ -100,42 +89,4 @@ def test_still_taps_while_fgu_has_not_caught_up(tmp_path):
     inbox.send({"type": "ping"})
     keys.foreground = True
     run_briefly(n)
-    assert keys.taps == 1
-
-
-def background_rig(tmp_path, monkeypatch, reacts_to):
-    import tablelink.nudge as nudge
-    monkeypatch.setattr(nudge, "CONFIRM_SECONDS", 0.1)
-    inbox = CommandInbox(tmp_path)
-    out = OutboxReader(tmp_path)
-    n, keys = make_nudger(lambda: out.inbox_session == inbox.session and out.commandseq >= inbox.seq)
-    inbox.on_write = n.request
-    keys.reacts_to = set(reacts_to)
-
-    def fgu_picks_up():
-        out.inbox_session, out.commandseq = inbox.session, inbox.seq
-    keys.on_react = fgu_picks_up
-    return inbox, n, keys
-
-
-def test_background_ping_finds_what_wakes_fgu_and_keeps_it(tmp_path, monkeypatch):
-    inbox, n, keys = background_rig(tmp_path, monkeypatch, {"b"})
-    inbox.send({"type": "ping"})
-    run_briefly(n, 0.5)
-    assert keys.posted == ["a", "b"] and n.background_method == "b"
-    assert not n.pending and keys.taps == 0          # FGU stayed in the background
-    n._background_next = 0
-    inbox.send({"type": "ping"})
-    run_briefly(n, 0.3)
-    assert keys.posted == ["a", "b", "b"]            # straight to what worked
-
-
-def test_nothing_wakes_fgu_in_the_background(tmp_path, monkeypatch):
-    inbox, n, keys = background_rig(tmp_path, monkeypatch, set())
-    inbox.send({"type": "ping"})
-    run_briefly(n, 0.5)
-    assert keys.posted == ["a", "b"] and n.background_method is None
-    assert n.pending and keys.taps == 0              # waits for FGU to be in front
-    keys.foreground = True
-    run_briefly(n, 0.2)
     assert keys.taps == 1
