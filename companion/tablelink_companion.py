@@ -28,6 +28,7 @@ from tablelink.hub import Hub
 from tablelink.images import ImageResolver
 from tablelink.nudge import Nudger, test_nudge
 from tablelink.server import DISCOVERY_PORT, local_addresses, run_discovery, run_server
+from tablelink.qr import qr_text
 from tablelink.webapp import WebApp, bundled_web_root, share_links
 
 log = logging.getLogger("tablelink")
@@ -156,6 +157,8 @@ async def main_async(args) -> int:
     print(f"  Devices connect : {addrs}")
     if web:
         share, others = share_links(local_addresses(), args.port)
+        if local_addresses():
+            hub.share_url = share
         print(f"  Share link      : {share}   <- players open this in a browser")
         if others:
             print(f"  Other addresses : {'  '.join(others)}")
@@ -165,6 +168,10 @@ async def main_async(args) -> int:
     if not fake:
         print("  In FGU: enable the 'TableLink Player Devices' extension, load the campaign,")
         print("  and keep FGU as the active window during play so device actions arrive.")
+    qr = qr_text(hub.share_url) if hub.share_url else None
+    if qr:
+        print("\n  Scan to join (phone camera):")
+        print(qr)
     print("  Press Ctrl+C to stop.\n")
 
     tasks = [

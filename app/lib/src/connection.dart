@@ -195,6 +195,10 @@ class TableLink extends ChangeNotifier {
   /// The companion's version, from its welcome.
   String companionVersion = '';
 
+  /// The -Web companion's link for browsers ('' otherwise), shown as a QR
+  /// code so other players can join without the app.
+  String shareUrl = '';
+
   /// A reminder when the GM's companion is older than this app, or null.
   String? get companionNote {
     if (companionVersion.isEmpty || !isOlderVersion(companionVersion, appVersion)) return null;
@@ -614,6 +618,7 @@ class TableLink extends ChangeNotifier {
         chat.clear();
         prompts.clear();
         companionVersion = '${(m['server'] as Map?)?['version'] ?? ''}';
+        shareUrl = '${(m['server'] as Map?)?['share'] ?? ''}';
         _requestedImages.removeWhere((k) => !images.containsKey(k));  // ask again after a reconnect
         // Rejoining after the companion freed this device's characters (it was
         // away too long, or the app was closed): take them back once the

@@ -27,7 +27,7 @@ GitHub releases have the player apps and the extension, plus a "Host" zip per GM
 
    The companion window shows the address devices connect to (for example `192.168.1.20:8765`) and the **pairing PIN** players enter the first time.
 
-   **Players without the app:** run `FGUTableLink-Companion-Web` instead. It does everything the plain companion does and also shows a **Share link** such as `http://192.168.1.20:8765`. Players open that in any browser on the same Wi-Fi. Only run one of the two companions.
+   **Players without the app:** run `FGUTableLink-Companion-Web` instead. It does everything the plain companion does and also shows a **Share link** such as `http://192.168.1.20:8765`, with a QR code under it. Players scan the code with their phone camera, or open the link in any browser on the same Wi-Fi. Players already connected can show the same code from ⋮ → *Show join QR code*. Only run one of the two companions.
 4. Load the campaign. Typing `/tablelink` in FGU's chat shows the status.
 
 During play, **keep FGU as the active window** on the GM's computer. FGU picks up actions from devices when the companion briefly taps the Shift key, and that only reaches FGU while it is the window in front. If FGU is behind another window, actions wait until you click back into FGU (FGU ignores the keyboard and mouse while it's in the background). Moving the mouse over FGU, chat arriving or dice landing also brings them in, within a second.

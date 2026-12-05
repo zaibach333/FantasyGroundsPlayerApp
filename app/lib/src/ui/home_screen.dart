@@ -9,6 +9,7 @@ import 'drag.dart';
 import 'extra_widgets.dart';
 import 'dice_shadow.dart';
 import 'library_screen.dart';
+import 'qr_view.dart';
 import 'rules_screens.dart';
 import 'sheet_view.dart';
 
@@ -321,6 +322,8 @@ class _HomeScreenState extends State<HomeScreen> {
             link.setHpPopups(!link.settings.hpPopups);
           case 'stay':
             link.setStayConnected(!link.settings.stayConnected);
+          case 'share':
+            showJoinQr(context, link.shareUrl);
           case 'disconnect':
             link.disconnect();
           case 'forget':
@@ -357,6 +360,8 @@ class _HomeScreenState extends State<HomeScreen> {
           checked: link.settings.stayConnected,
           child: const Text('Stay connected'),
         ),
+        if (link.shareUrl.isNotEmpty)
+          const PopupMenuItem(value: 'share', child: Text('Show join QR code')),
         const PopupMenuItem(value: 'disconnect', child: Text('Disconnect')),
         const PopupMenuItem(
           value: 'forget',
