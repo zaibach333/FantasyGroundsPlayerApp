@@ -28,6 +28,8 @@ from tablelink.hub import Hub
 from tablelink.images import ImageResolver
 from tablelink.nudge import Nudger, test_nudge
 from tablelink.server import DISCOVERY_PORT, local_addresses, run_discovery, run_server
+from tablelink.qr import qr_text
+from tablelink.webapp import WebApp, bundled_web_root, share_links
 
 log = logging.getLogger("tablelink")
 
@@ -74,6 +76,11 @@ def parse_args(argv=None):
     p.add_argument("--ruleset", default="5E", help="Ruleset name the --fake-fgu simulator reports (default 5E)")
     p.add_argument("--nudge-method", help="Force one way of sending the Shift nudge")
     p.add_argument("--test-nudge", action="store_true", help="Check that the Shift nudge reaches FGU, then exit")
+    web = p.add_mutually_exclusive_group()
+    web.add_argument("--web", type=Path, metavar="DIR",
+                     help="Host the player app for browsers from this web build folder (app/build/web)")
+    web.add_argument("--no-web", action="store_true",
+                     help="Don't host the player app for browsers (FGUTableLink-Companion-Web)")
     p.add_argument("--forget-devices", action="store_true", help="Unpair all devices, then exit")
     p.add_argument("-v", "--verbose", action="store_true")
     p.add_argument("--version", action="version", version=f"FGUTableLink-Companion {__version__}")
@@ -112,7 +119,8 @@ async def main_async(args) -> int:
     outbox = OutboxReader(data_dir)
     nudger = None
     if not fake:
-        nudger = Nudger(wakeups=outbox.current_wakeups, method=args.nudge_method)
+        nudger = Nudger(wakeups=outbox.current_wakeups, method=args.nudge_method,
+                        caught_up=lambda: outbox.inbox_session == inbox.session and outbox.commandseq >= inbox.seq)
     inbox = CommandInbox(data_dir, on_write=nudger.request if nudger else None)
 
     if args.test_nudge:
@@ -136,22 +144,38 @@ async def main_async(args) -> int:
         images = ImageResolver(campaign_dir.parent.parent)
         images.set_campaign(campaign_dir.name)
     hub = Hub(inbox, outbox, registry, layouts, pin=pin, server_name=name, images=images)
+    web_root = None if args.no_web else (args.web or bundled_web_root())
+    if web_root and not (Path(web_root) / "index.html").is_file():
+        log.error("No web app in %s (build it with: flutter build web)", web_root)
+        return 2
+    web = WebApp(Path(web_root)) if web_root else None
     inbox.heartbeat()
 
     print(f"\nFGUTableLink-Companion {__version__}  -  '{name}'")
     print(f"  FGU data folder : {data_dir}")
     addrs = ", ".join(f"{a}:{args.port}" for a in local_addresses()) or f"(this PC):{args.port}"
     print(f"  Devices connect : {addrs}")
+    if web:
+        share, others = share_links(local_addresses(), args.port)
+        if local_addresses():
+            hub.share_url = share
+        print(f"  Share link      : {share}   <- players open this in a browser")
+        if others:
+            print(f"  Other addresses : {'  '.join(others)}")
     print(f"  Pairing PIN     : {pin if pin else 'not required'}")
     print(f"  Layout packs    : {', '.join(sorted(layouts)) or 'none found'}")
     print(f"  Paired devices  : {len(registry.devices)}")
     if not fake:
         print("  In FGU: enable the 'TableLink Player Devices' extension, load the campaign,")
         print("  and keep FGU as the active window during play so device actions arrive.")
+    qr = qr_text(hub.share_url) if hub.share_url else None
+    if qr:
+        print("\n  Scan to join (phone camera):")
+        print(qr)
     print("  Press Ctrl+C to stop.\n")
 
     tasks = [
-        asyncio.create_task(run_server(hub, "0.0.0.0", args.port)),
+        asyncio.create_task(run_server(hub, "0.0.0.0", args.port, web)),
         asyncio.create_task(run_discovery(name, args.port, DISCOVERY_PORT)),
         asyncio.create_task(poll_loop(hub, inbox)),
     ]

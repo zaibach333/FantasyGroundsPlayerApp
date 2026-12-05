@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'format.dart';
+import 'platform/link_socket.dart';
 import 'settings.dart';
 import 'tree.dart';
 
@@ -195,6 +195,10 @@ class TableLink extends ChangeNotifier {
   /// The companion's version, from its welcome.
   String companionVersion = '';
 
+  /// The -Web companion's link for browsers ('' otherwise), shown as a QR
+  /// code so other players can join without the app.
+  String shareUrl = '';
+
   /// A reminder when the GM's companion is older than this app, or null.
   String? get companionNote {
     if (companionVersion.isEmpty || !isOlderVersion(companionVersion, appVersion)) return null;
@@ -356,7 +360,7 @@ class TableLink extends ChangeNotifier {
     return null;
   }
 
-  WebSocket? _ws;
+  LinkSocket? _ws;
   int _nextCmd = 1;
   bool _wantConnected = false;
   Timer? _retry;
@@ -461,15 +465,14 @@ class TableLink extends ChangeNotifier {
     lastError = null;
     notifyListeners();
     try {
-      final ws = await WebSocket.connect('ws://$address').timeout(const Duration(seconds: 6));
+      final ws = await LinkSocket.connect('ws://$address', timeout: const Duration(seconds: 6));
       if (gen != _socketGen || !_wantConnected) {
         ws.close();   // a newer connect (or a disconnect) happened while this one was opening
         return;
       }
-      ws.pingInterval = const Duration(seconds: 15);
       _ws = ws;
       _retryDelay = 1;
-      ws.listen(_onData, onDone: () => _onClosed(gen), onError: (_) => _onClosed(gen), cancelOnError: true);
+      ws.listen(_onData, onDone: () => _onClosed(gen));
       _send({
         't': 'hello',
         'proto': 1,
@@ -489,7 +492,7 @@ class TableLink extends ChangeNotifier {
   String get deviceName {
     final n = settings.deviceName;
     if (n.isNotEmpty) return n;
-    return Platform.isAndroid ? 'Tablet' : Platform.localHostname;
+    return defaultDeviceName();
   }
 
   void _onClosed(int gen) {
@@ -615,6 +618,7 @@ class TableLink extends ChangeNotifier {
         chat.clear();
         prompts.clear();
         companionVersion = '${(m['server'] as Map?)?['version'] ?? ''}';
+        shareUrl = '${(m['server'] as Map?)?['share'] ?? ''}';
         _requestedImages.removeWhere((k) => !images.containsKey(k));  // ask again after a reconnect
         // Rejoining after the companion freed this device's characters (it was
         // away too long, or the app was closed): take them back once the

@@ -17,6 +17,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
 from .hub import Client, Hub
+from .webapp import WebApp
 
 log = logging.getLogger("tablelink")
 
@@ -68,9 +69,11 @@ async def handle_connection(hub: Hub, ws: ServerConnection) -> None:
             log.info("Device disconnected: %s", client.device.name)
 
 
-async def run_server(hub: Hub, host: str, port: int) -> None:
+async def run_server(hub: Hub, host: str, port: int, web: WebApp | None = None) -> None:
+    """Devices connect here. With [web], browsers also get the player app on the same port."""
     async with serve(lambda ws: handle_connection(hub, ws), host, port, max_size=MAX_MESSAGE,
-                     ping_interval=20, ping_timeout=20):
+                     ping_interval=20, ping_timeout=20,
+                     process_request=web.process_request if web else None):
         await asyncio.Future()
 
 

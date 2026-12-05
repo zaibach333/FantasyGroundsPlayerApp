@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../connection.dart';
@@ -15,8 +16,15 @@ class ConnectScreen extends StatefulWidget {
 
 class _ConnectScreenState extends State<ConnectScreen> {
   late final _name = TextEditingController(text: widget.link.deviceName);
-  late final _address = TextEditingController(text: widget.link.settings.lastAddress);
+  late final _address = TextEditingController(text: _startAddress());
   final _pin = TextEditingController();
+
+  /// The last table; in a browser, first the companion that served this page.
+  String _startAddress() {
+    final last = widget.link.settings.lastAddress;
+    if (last.isNotEmpty || !kIsWeb || Uri.base.host.isEmpty) return last;
+    return '${Uri.base.host}:${Uri.base.port}';
+  }
   List<FoundServer> _found = [];
   bool _searching = false;
 

@@ -114,6 +114,7 @@ class Hub:
         self.layouts = layouts
         self.pin = pin
         self.server_name = server_name
+        self.share_url = ""          # the -Web companion's link for browsers (apps can show it as a QR code)
         self.clock = clock
         self.images = images
         self.store = Store()
@@ -704,7 +705,10 @@ class Hub:
         c.device = dev
         c.last_actors = self.actors_of(dev)
         log.info("Device connected: %s", dev.name)
-        msg = {"t": "welcome", "proto": PROTOCOL_VERSION, "server": {"name": self.server_name, "version": __version__},
+        server = {"name": self.server_name, "version": __version__}
+        if self.share_url:
+            server["share"] = self.share_url
+        msg = {"t": "welcome", "proto": PROTOCOL_VERSION, "server": server,
                "device": {"id": dev.id, "name": dev.name}, "actors": list(c.last_actors), "status": self.status()}
         if token:
             msg["token"] = dev.token

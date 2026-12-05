@@ -2,8 +2,9 @@ name: Release
 
 # Push a tag like v0.2.0 to build everything from that exact commit:
 #   - the FGU extension (TableLink.ext)
-#   - the companion for Windows, macOS (Apple silicon + Intel) and Linux
-#   - the player app for Android, Windows, macOS and Linux
+#   - the companion for Windows, macOS (Apple silicon + Intel) and Linux, plain
+#     and "-Web" (the same companion, also hosting the player app for browsers)
+#   - the player app for Android, Windows, macOS, Linux and the web
 # then attach checksums and signed build provenance to a DRAFT release.
 # Review the draft on GitHub, then publish it by hand.
 #
@@ -51,9 +52,34 @@ jobs:
           flutter analyze
           flutter test
 
+  app-web:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Build web app
+        working-directory: app
+        # Everything served from the GM's computer (no CDN), so it also works
+        # on a table network without internet. Debug symbols stay out.
+        run: |
+          flutter build web --release --no-web-resources-cdn
+          find build/web -name '*.symbols' -delete
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-app
+          path: app/build/web
+          if-no-files-found: error
+
   companion:
     name: Companion (${{ matrix.binary }})
-    needs: tests
+    needs: [tests, app-web]
     strategy:
       fail-fast: true
       matrix:
@@ -79,6 +105,10 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: python -m pip install -r companion/requirements-dev.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-app
+          path: web
       - name: Build companion executable
         working-directory: companion
         shell: bash
@@ -94,10 +124,17 @@ jobs:
             --distpath "$root/dist" --workpath "$root/build/pyi" --specpath "$root/build" \
             tablelink_companion.py
           "$root/dist/$name" --version
+          # The same companion with the player app inside, for browsers.
+          web="${name/FGUTableLink-Companion/FGUTableLink-Companion-Web}"
+          python -m PyInstaller --noconfirm --clean --onefile --console --name "${web%.exe}" \
+            "${icon[@]}" --add-data "$root/layouts:layouts" --add-data "$root/web:web" \
+            --distpath "$root/dist" --workpath "$root/build/pyi-web" --specpath "$root/build" \
+            tablelink_companion.py
+          "$root/dist/$web" --version
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.binary }}
-          path: dist/${{ matrix.binary }}
+          path: dist/FGUTableLink-Companion*
           if-no-files-found: error
 
   app-android:
@@ -239,6 +276,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: FGUTableLink*   # not web-app: it is inside the -Web companions
           merge-multiple: true
       - name: Package extension
         run: |
@@ -265,8 +303,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          # The download guide, then GitHub's "What's Changed" (merged PRs since
-          # the last release, with links) and the full changelog link.
+          # The download guide (direct links, grouped), then GitHub's "What's
+          # Changed" (merged PRs since the last release) and the changelog link.
+          # The bare companions stay off the page: they're inside the Host zips.
           gh release create "$TAG" --draft --verify-tag --title "FGUTableLink $TAG" \
             --notes-file dist/release-notes.md --generate-notes \
-            dist/FGUTableLink* dist/TableLink.ext dist/SHA256SUMS.txt
+            dist/FGUTableLink-Host-* dist/FGUTableLink.apk dist/FGUTableLink-Windows.zip             dist/FGUTableLink-macOS.zip dist/FGUTableLink-Linux.tar.gz dist/TableLink.ext dist/SHA256SUMS.txt

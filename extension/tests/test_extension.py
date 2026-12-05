@@ -21,9 +21,13 @@ GLOBAL_SCRIPTS = [
     ("TableLinkActions", "tablelink_actions.lua"),
     ("TableLinkRR", "tablelink_rr.lua"),
     ("TableLinkLibrary", "tablelink_library.lua"),
+    ("TableLinkWake", "tablelink_wake.lua"),
     ("TableLink", "manager_tablelink.lua"),
 ]
 OUTBOX = "C:/FG/TableLink_outbox.json"
+# Not available to scripts in FGU (found the hard way: setmetatable).
+MISSING_IN_FGU = ["setmetatable", "getmetatable", "rawget", "rawset", "rawequal", "load", "loadstring",
+                  "loadfile", "dofile", "require", "collectgarbage", "io", "debug"]
 SNAPSHOT = "C:/FG/TableLink_snapshot.json"
 
 
@@ -39,8 +43,12 @@ class Harness:
         envs = []
         # Each FGU global script runs in its own environment; its globals are
         # reachable from other scripts as ScriptName.fn.
+        # Like FGU's sandbox, scripts don't get these Lua basics.
+        hide = self.lua.eval("function(E, names) for _, n in ipairs(names) do E[n] = false end end")
+        hide(self.E, self.lua.table_from(MISSING_IN_FGU))
         for name, file in GLOBAL_SCRIPTS:
-            env = self.lua.eval("function(E) return setmetatable({}, { __index = E }) end")(self.E)
+            env = self.lua.eval("""function(E) return setmetatable({}, { __index = function(_, k)
+                local v = E[k]; if v == false then return nil end; return v end }) end""")(self.E)
             self.E[name] = env
             chunk = lua_globals.load(
                 (SCRIPTS / file).read_text(encoding="latin-1"), "@" + file, "t", env)
@@ -671,6 +679,104 @@ class ModifierKeyTests(unittest.TestCase):
         h.T.control = False
         h.E.TableLink.onWakeup()
         self.assertTrue(h.ack(cid)["ok"])
+
+
+class WakeFallbackTests(unittest.TestCase):
+    """Commands also run when something other than the Shift nudge wakes FGU."""
+
+    def setUp(self):
+        self.h = Harness()
+        self.h.T.time = 1000
+        self.W = self.h.E.TableLinkWake
+
+    def queue(self, ctype="ping"):
+        """A command in the inbox, without the Shift nudge."""
+        h = self.h
+        h.cmd_seq += 1
+        h.commands.append({"seq": h.cmd_seq, "id": f"c{h.cmd_seq}", "type": ctype})
+        h.publish()
+        return f"c{h.cmd_seq}"
+
+    def acked(self, cid):
+        return any(e["id"] == cid for e in self.h.events("ack"))
+
+    def pings(self):
+        return [(e.msg.type, e.user) for e in self.h.T.oobSent.values()]
+
+    def test_activity_runs_commands_once_a_second_and_is_no_wakeup(self):
+        h = self.h
+        wakeups = h.outbox()["wakeups"]
+        first = self.queue()
+        self.W.onActivity()                    # e.g. the GM hovers over a window
+        self.assertTrue(self.acked(first))
+        second = self.queue()
+        self.W.onActivity()                    # same second: the inbox isn't read again
+        self.assertFalse(self.acked(second))
+        h.T.time = 1001
+        self.W.onActivity()
+        self.assertTrue(self.acked(second))
+        self.assertEqual(h.outbox()["wakeups"], wakeups)   # only nudges confirm the nudge
+        self.assertEqual(h.outbox()["commandseq"], h.cmd_seq)
+        self.assertEqual(h.outbox()["inboxsession"], h.session)
+
+    def test_chat_from_a_command_does_not_poll_inside_the_poll(self):
+        h = self.h
+        cid = self.queue("chat")
+        h.T.time = 1001
+        self.W.onActivity()
+        self.assertTrue(self.acked(cid))
+
+    def test_a_held_modifier_waits(self):
+        h = self.h
+        h.T.shift = True
+        cid = self.queue()
+        self.W.onActivity()
+        self.assertFalse(self.acked(cid))
+        h.T.shift = False
+        h.T.time = 1001
+        self.W.onActivity()
+        self.assertTrue(self.acked(cid))
+
+    def test_tick_with_a_player_whose_tablelink_answers(self):
+        h = self.h
+        h.T.users = h.lua.table_from(["gm", "alice", "bob"])
+        self.W.onActivity()
+        self.assertEqual(self.pings(), [("tablelink_ping", "alice")])
+        cid = self.queue()
+        h.T.time = 1001
+        h.T.oob["tablelink_pong"](h.lua.table_from({"type": "tablelink_pong", "user": "alice"}))
+        self.assertTrue(self.acked(cid))      # the answer woke us, and the inbox was read
+        self.assertEqual(self.pings()[-1], ("tablelink_ping", "alice"))   # and the next ping went out
+        h.T.oob["tablelink_pong"](h.lua.table_from({"type": "tablelink_pong", "user": "alice"}))
+        self.assertEqual(len(self.pings()), 3)  # it keeps going by itself
+        self.assertIn("tick with alice", self.W.describe())
+
+    def test_a_player_without_tablelink_is_skipped(self):
+        h = self.h
+        h.T.users = h.lua.table_from(["gm", "alice", "bob"])
+        self.W.onActivity()
+        self.W.onActivity()                   # alice hasn't answered: no second ping yet
+        self.assertEqual(self.pings(), [("tablelink_ping", "alice")])
+        h.T.time = 1002
+        self.W.onActivity()
+        self.assertEqual(self.pings()[-1], ("tablelink_ping", "bob"))
+
+    def test_no_tick_without_the_companion_or_players(self):
+        h = self.h
+        self.W.onActivity()                   # nobody else connected
+        self.assertEqual(self.pings(), [])
+        h.T.users = h.lua.table_from(["gm", "alice"])
+        h.T.inbox = json.dumps({"version": 1, "session": "c1", "updated": time.time(), "running": False,
+                                "lastseq": 0, "commands": []})
+        h.T.time = 1001
+        self.W.onActivity()
+        self.assertEqual(self.pings(), [])
+
+    def test_player_fgu_answers_pings(self):
+        h = Harness()
+        h.E.Session.IsHost = False
+        h.T.oob["tablelink_ping"](h.lua.table_from({"type": "tablelink_ping"}))
+        self.assertEqual([(e.msg.type, e.user) for e in h.T.oobSent.values()], [("tablelink_pong", "")])
 
 
 class LibraryTests(unittest.TestCase):

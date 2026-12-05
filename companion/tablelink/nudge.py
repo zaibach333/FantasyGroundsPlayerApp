@@ -7,9 +7,13 @@ The extension polls the inbox on that event. A lone Shift tap types nothing.
 
 If FGU isn't in the foreground the nudge waits until it is (the user isn't
 looking at FGU anyway), and it never fires while the user is holding Shift.
+FGU ignores keyboard and mouse input of any kind (real or posted to its
+window) while it's in the background, so there is no background nudge.
+Meanwhile the extension still picks commands up when FGU's Lua wakes for
+other reasons (a connected FGU player's tick, chat, dice...); see caught_up.
 
 Platforms:
-  Windows  user32 (keybd_event); also tries a background PostMessage.
+  Windows  user32 (keybd_event).
   macOS    CoreGraphics events (EXPERIMENTAL). Needs Accessibility permission
            for the app that runs the bridge (Terminal, iTerm...).
   Linux    xdotool on X11 (EXPERIMENTAL). Not available on pure Wayland.
@@ -52,8 +56,6 @@ class WindowsBackend:
     methods = ["keybd_event"]
     VK_SHIFT = 0x10
     KEYEVENTF_KEYUP = 0x0002
-    WM_KEYDOWN = 0x0100
-    WM_KEYUP = 0x0101
 
     def __init__(self) -> None:
         import ctypes
@@ -96,38 +98,6 @@ class WindowsBackend:
 
     def fgu_is_foreground(self) -> bool:
         return is_fgu_name(self.front_app())
-
-    def find_fgu_window(self):
-        """Top-level visible window belonging to FantasyGrounds.exe, or None."""
-        ct, wt = self._ct, self._wt
-        found = []
-
-        @ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
-        def enum_proc(hwnd, _lparam):
-            if self._user32.IsWindowVisible(hwnd):
-                pid = wt.DWORD()
-                self._user32.GetWindowThreadProcessId(hwnd, ct.byref(pid))
-                if is_fgu_name(self._process_name(pid.value)):
-                    found.append(hwnd)
-                    return False
-            return True
-
-        self._user32.EnumWindows(enum_proc, 0)
-        return found[0] if found else None
-
-    def post_background_nudge(self) -> bool:
-        """Post Shift down/up straight to FGU's window without focusing it.
-
-        Whether Unity acts on posted key messages while unfocused is engine
-        dependent; if it doesn't, the foreground nudge still happens later.
-        """
-        hwnd = self.find_fgu_window()
-        if not hwnd:
-            return False
-        scan = 0x2A << 16
-        self._user32.PostMessageW(hwnd, self.WM_KEYDOWN, self.VK_SHIFT, 1 | scan)
-        self._user32.PostMessageW(hwnd, self.WM_KEYUP, self.VK_SHIFT, 1 | scan | (1 << 30) | (1 << 31))
-        return True
 
     def user_holding_shift(self) -> bool:
         return bool(self._user32.GetAsyncKeyState(self.VK_SHIFT) & 0x8000)
@@ -233,9 +203,6 @@ class MacBackend:
     def fgu_is_foreground(self) -> bool:
         return is_fgu_name(self.front_app())
 
-    def post_background_nudge(self) -> bool:
-        return False
-
     def user_holding_shift(self) -> bool:
         return bool(self._app.CGEventSourceFlagsState(self.COMBINED_STATE) & self.FLAG_SHIFT)
 
@@ -314,9 +281,6 @@ class LinuxBackend:
     def fgu_is_foreground(self) -> bool:
         return is_fgu_name(self.front_app())
 
-    def post_background_nudge(self) -> bool:
-        return False
-
     def user_holding_shift(self) -> bool:
         return False  # no cheap, permission-free way to read it; the tap is harmless anyway
 
@@ -343,8 +307,12 @@ class Nudger:
     first one that works.
     """
 
-    def __init__(self, wakeups: Callable[[], int | None] | None = None, method: str | None = None) -> None:
+    def __init__(self, wakeups: Callable[[], int | None] | None = None, method: str | None = None,
+                 caught_up: Callable[[], bool] | None = None) -> None:
         self.pending = False
+        # True once FGU has picked up every command without the nudge (the
+        # extension's fallback wake-ups): then there's nothing left to tap for.
+        self.caught_up = caught_up or (lambda: False)
         try:
             self.backend = make_backend()
         except Exception as exc:  # noqa: BLE001 - missing system library etc.
@@ -440,14 +408,15 @@ class Nudger:
             if not self.pending:
                 waiting_logged = False
                 continue
+            if self.caught_up():
+                self.pending = False
+                waiting_logged = False
+                log.debug("FGU picked up the commands without a nudge.")
+                continue
             if not self.backend.fgu_is_foreground() or self.backend.user_holding_shift():
                 if not waiting_logged:
-                    # Try to wake FGU in the background; keep the foreground
-                    # nudge pending as a fallback (a second poll is harmless).
-                    sent = self.backend.post_background_nudge()
-                    log.info("FGU not active (front app: %s)%s; will nudge when FGU is focused.",
-                             self.backend.front_app() or "unknown",
-                             ", sent background nudge" if sent else "")
+                    log.info("FGU not active (front app: %s); will nudge when FGU is focused.",
+                             self.backend.front_app() or "unknown")
                     waiting_logged = True
                 continue
             self.pending = False

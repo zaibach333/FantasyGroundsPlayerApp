@@ -66,7 +66,7 @@ Physical dice: with `manual`, the actor's rolls go to CoreRPG's manual-roll wind
 ### `TableLink_outbox.json` (FGU writes, companion reads)
 
 ```json
-{"version":1, "session":"<FGU run id>", "wakeups":31, "lastseq":905, "commandseq":12, "ruleset":"5E",
+{"version":1, "session":"<FGU run id>", "wakeups":31, "lastseq":905, "commandseq":12, "inboxsession":"<companion run id>", "ruleset":"5E",
  "events":[{"seq":905, "type":"set", "path":"charsheet.id-00001.hp.wounds", "v":["number",6]}]}
 ```
 
@@ -75,7 +75,9 @@ The journal keeps the newest 400 events. The companion resyncs (requests a snaps
 - the first new event isn't `lastSeenSeq + 1`,
 - it's the companion's first read.
 
-`wakeups` lets the nudger confirm that its Shift tap arrived.
+`wakeups` lets the nudger confirm that its Shift tap arrived. It counts only Shift/Ctrl/Alt wake-ups.
+
+`commandseq` is the last inbox command FGU picked up from the companion run `inboxsession`. The extension also reads the inbox (at most once a second) when other things wake its Lua: GM activity (hover, opening windows, chat, dice, combat tracker changes), and a tick with connected FGU players who have TableLink loaded. For the tick, the host sends the OOB message `tablelink_ping` to one player, whose TableLink answers `tablelink_pong`; each answer wakes the host, which pings again. When `commandseq` catches up with the inbox, the nudger drops its pending tap.
 
 | event | fields |
 |---|---|

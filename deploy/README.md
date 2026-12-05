@@ -9,11 +9,12 @@ Players at a real table use phones or tablets as their character sheet. The GM r
 | `extension/TableLink.ext` | GM's computer | The FGU extension |
 | `companion/FGUTableLink-Companion.exe` | GM's computer (Windows) | Connects devices to FGU |
 | `companion/FGUTableLink-Companion-macos`, `-linux` | GM's computer (Mac / Linux) | Same, for those systems |
+| `companion/FGUTableLink-Companion-Web.exe` (and `-Web-macos`, `-Web-linux`) | GM's computer, instead of the plain one | The same companion, also hosting the player app for web browsers |
 | `app/FGUTableLink.apk` | Android phones and tablets (Android 7.0 or newer) | The player app |
 | `app/FGUTableLink-Windows.zip` | Windows PCs or laptops | The player app for Windows |
 | `app/FGUTableLink-macOS.zip`, `FGUTableLink-Linux.tar.gz` | Mac / Linux | The player app for those systems |
 
-GitHub releases have the same files, plus one "Host" zip per GM computer type with the companion, the extension and this guide.
+GitHub releases have the player apps and the extension, plus a "Host" zip per GM computer type with the companion, the extension and this guide (a "Host-Web" zip has the -Web companion instead). Every download is linked at the top of the release page.
 
 ## GM setup (once)
 
@@ -25,9 +26,13 @@ GitHub releases have the same files, plus one "Host" zip per GM computer type wi
    - **Linux:** install `xdotool` (`sudo apt install xdotool`) for the Shift nudge, then run `./FGUTableLink-Companion`. The nudge needs X11; on pure Wayland, tap Shift in FGU after a player acts.
 
    The companion window shows the address devices connect to (for example `192.168.1.20:8765`) and the **pairing PIN** players enter the first time.
+
+   **Players without the app:** run `FGUTableLink-Companion-Web` instead. It does everything the plain companion does and also shows a **Share link** such as `http://192.168.1.20:8765`, with a QR code under it. Players scan the code with their phone camera, or open the link in any browser on the same Wi-Fi. Players already connected can show the same code from ⋮ → *Show join QR code*. Only run one of the two companions.
 4. Load the campaign. Typing `/tablelink` in FGU's chat shows the status.
 
-During play, **keep FGU as the active window** on the GM's computer. FGU picks up actions from devices when the companion briefly taps the Shift key, and that only reaches FGU while it is the window in front. If FGU is behind another window, actions wait until you click back into FGU. If an action waits more than 20 seconds, the player sees a "FGU did not respond" message. Run the companion with `--test-nudge` to check that the nudge works.
+During play, **keep FGU as the active window** on the GM's computer. FGU picks up actions from devices when the companion briefly taps the Shift key, and that only reaches FGU while it is the window in front. If FGU is behind another window, actions wait until you click back into FGU (FGU ignores the keyboard and mouse while it's in the background). Moving the mouse over FGU, chat arriving or dice landing also brings them in, within a second.
+
+**Optional: a table display or remote player through FGU.** If someone joins your game through FGU itself with TableLink installed, for example a PC that shows the map on a TV at the table, logged in as a player, their FGU keeps the GM's FGU awake. Device actions then arrive within a second even while the GM's FGU is in the background. Nothing to set up beyond installing `TableLink.ext` on that PC too. `/tablelink` shows whether that "tick" is running. With just the GM's FGU, everything works as described above. If an action waits more than 20 seconds, the player sees a "FGU did not respond" message. Run the companion with `--test-nudge` to check that the nudge works.
 
 ## Player setup (once per device)
 
@@ -35,6 +40,7 @@ During play, **keep FGU as the active window** on the GM's computer. FGU picks u
 - **Windows:** unzip `FGUTableLink-Windows.zip` anywhere and run `FGUTableLink.exe`. Keep the other files next to it.
 - **macOS:** unzip `FGUTableLink-macOS.zip` and move `FGUTableLink.app` to Applications. The first time, right-click it and choose **Open** (it isn't notarized).
 - **Linux:** unpack `FGUTableLink-Linux.tar.gz` and run `./FGUTableLink`.
+- **Web browser:** nothing to install, if the GM runs `FGUTableLink-Companion-Web`. Open the **Share link** it shows (an `http://` address). The GM's computer is already listed. If the phone or browser asks to **allow access to devices on your local network**, allow it, or the page can't reach the GM's computer. Add it to your home screen if you like.
 
 Then:
 
@@ -101,5 +107,7 @@ Run `FGUTableLink-Companion --fake-fgu demo --no-pin`. It simulates FGU with two
 | Android won't install an update ("App not installed") | The update was signed with a different key. Uninstall FGUTableLink first, then install the new APK. |
 | A device was lost or given away | Run `FGUTableLink-Companion --forget-devices` to unpair all devices; players then enter the PIN again. |
 | Something looks out of sync | Type `/tablelink resync` in FGU. |
+| The browser page opens but can't connect | Allow the browser to reach local network devices. It usually asks the first time; otherwise on iPhone/iPad: Settings → Privacy & Security → Local Network → turn on your browser. In Chrome, tap the icon left of the address and allow local network access. |
+| The browser page doesn't open | The GM must run `FGUTableLink-Companion-Web` (the plain companion has no page). Type the address exactly, starting with `http://` (not https). Use the same Wi-Fi. |
 
-Companion options: `--port 8765`, `--pin 1234` (set your own PIN), `--no-pin`, `--name "Dragon Table"`, `--data-dir <FGU data folder>`.
+Companion options: `--port 8765`, `--pin 1234` (set your own PIN), `--no-pin`, `--name "Dragon Table"`, `--data-dir <FGU data folder>`, `--no-web` (the -Web companion without the browser page).

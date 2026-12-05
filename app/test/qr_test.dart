@@ -1,0 +1,49 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tablelink_player/src/qr.dart';
+
+import 'app_test.dart' show pumpHome;
+import 'features_test.dart' show makeLink;
+import 'stay_connected_test.dart' show msg, rejoiningLink, welcome;
+
+String bitsOf(List<List<bool>> g) => g.map((r) => r.map((v) => v ? '1' : '0').join()).join();
+
+void main() {
+  test('same codes as the companion encoder (checked with a real QR decoder)', () {
+    // From companion/tablelink/qr.py, whose output OpenCV decodes.
+    expect(bitsOf(qrMatrix('http://192.168.1.3:8765')),
+        '1111111000011100101111111100000101100010000100000110111010101000101010111011011101011001111101011101101110100011011000101110110000010010111001010000011111111010101010101111111000000001111000000000000010000010100011011110011101000000011100101110011110011011110011100100110101111110101001000011000110011101001100001010111000001100100011110001100000001010110110001111110101010111000010110110000100010101100010100011010011111010000000000110010111000101001111111001010000101011001100000100010100010001001010111010011011011111111111011101001100000001101011101110100111101001000010110000010000100111011100011111111011001111101001001');
+    expect(bitsOf(qrMatrix('http://172.16.254.123:65535')),
+        '1111111001010111010010111111110000010110100010100001000001101110101001101010110010111011011101011101011011100101110110111010000111110001001011101100000100111111010001010000011111111010101010101010111111100000000101011000001000000000100000101110001101101110011101101010000001010000111001011011000010000100000000000110000111001011110101110010010100001101011100011110001101100000110110101110111100001001010111101100101000011111101010001001111110011110110100010010010100101010011010110110110000100101111010101000010010110111111101101010000110110111110000110010101001010111001101010000101101111110100010111111101110000000010100100111010001100011111110011001111101101011100100000100101010001101000100111011101001010101110111111001010111010001111001010000100010101110100010011000110010110101000001001111011000101110010111111110101100101010000111100');
+    expect(qrMatrix('x' * 100).length, 17 + 4 * 6);
+    expect(() => qrMatrix('x' * 200), throwsArgumentError);
+  });
+
+  test('the share link comes from the -Web companion only', () async {
+    final (link, _) = await rejoiningLink({});
+    link.handleMessage(msg(welcome()));
+    expect(link.shareUrl, '');
+    final w = welcome();
+    (w['server'] as Map)['share'] = 'http://192.168.1.3:8765';
+    link.handleMessage(msg(w));
+    expect(link.shareUrl, 'http://192.168.1.3:8765');
+  });
+
+  testWidgets('the menu shows the join QR code when there is a share link', (tester) async {
+    final (link, _) = await makeLink();
+    await pumpHome(tester, link, const Size(1280, 900));
+    await tester.tap(find.byIcon(Icons.more_vert).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Show join QR code'), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    link.shareUrl = 'http://192.168.1.3:8765';
+    await tester.tap(find.byIcon(Icons.more_vert).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show join QR code'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('join-qr')), findsOneWidget);
+    expect(find.text('http://192.168.1.3:8765'), findsOneWidget);
+  });
+}

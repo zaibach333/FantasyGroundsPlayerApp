@@ -21,8 +21,20 @@ return function(encodeJSON, decodeJSON)
 		receive = {},        -- ChatManager receive callbacks
 		manual = {},         -- manual roll entries
 		ruleset = "5E",
+		oob = {},            -- OOB type -> handler (OOBManager)
+		oobSent = {},        -- { msg, user } passed to Comm.deliverOOBMessage
+		users = {},          -- User.getActiveUsers
+		time = nil,          -- set to fix os.time()
 	};
 	E.T = T;
+	E.os = setmetatable({
+		time = function(...)
+			if T.time and select("#", ...) == 0 then return T.time; end
+			return os.time(...);
+		end,
+	}, { __index = os });
+	E.OOBManager = { registerOOBMsgHandler = function(sType, fn) T.oob[sType] = fn; end };
+	E.User = { getActiveUsers = function() return T.users; end };
 
 	-- Database -----------------------------------------------------------------
 
@@ -191,10 +203,11 @@ return function(encodeJSON, decodeJSON)
 
 	-- Core services -------------------------------------------------------------
 
-	E.Session = { IsHost = true };
+	E.Session = { IsHost = true, UserName = "gm" };
 	E.Debug = { console = function(s) table.insert(T.console, s); end };
 	E.Comm = {
 		registerSlashHandler = function() end,
+		deliverOOBMessage = function(msg, sUser) table.insert(T.oobSent, { msg = msg, user = sUser }); end,
 		deliverChatMessage = function(msg)
 			table.insert(T.chat, msg);
 			local copy = {};
