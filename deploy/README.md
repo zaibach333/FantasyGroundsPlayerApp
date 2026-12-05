@@ -40,7 +40,7 @@ During play, **keep FGU as the active window** on the GM's computer. FGU picks u
 - **Windows:** unzip `FGUTableLink-Windows.zip` anywhere and run `FGUTableLink.exe`. Keep the other files next to it.
 - **macOS:** unzip `FGUTableLink-macOS.zip` and move `FGUTableLink.app` to Applications. The first time, right-click it and choose **Open** (it isn't notarized).
 - **Linux:** unpack `FGUTableLink-Linux.tar.gz` and run `./FGUTableLink`.
-- **Web browser:** nothing to install, if the GM runs `FGUTableLink-Companion-Web`. Open the **Share link** it shows (an `http://` address). The GM's computer is already listed. Add it to your home screen if you like.
+- **Web browser:** nothing to install, if the GM runs `FGUTableLink-Companion-Web`. Open the **Share link** it shows (an `http://` address). The GM's computer is already listed. If the phone or browser asks to **allow access to devices on your local network**, allow it, or the page can't reach the GM's computer. Add it to your home screen if you like.
 
 Then:
 
@@ -107,6 +107,7 @@ Run `FGUTableLink-Companion --fake-fgu demo --no-pin`. It simulates FGU with two
 | Android won't install an update ("App not installed") | The update was signed with a different key. Uninstall FGUTableLink first, then install the new APK. |
 | A device was lost or given away | Run `FGUTableLink-Companion --forget-devices` to unpair all devices; players then enter the PIN again. |
 | Something looks out of sync | Type `/tablelink resync` in FGU. |
+| The browser page opens but can't connect | Allow the browser to reach local network devices. It usually asks the first time; otherwise on iPhone/iPad: Settings → Privacy & Security → Local Network → turn on your browser. In Chrome, tap the icon left of the address and allow local network access. |
 | The browser page doesn't open | The GM must run `FGUTableLink-Companion-Web` (the plain companion has no page). Type the address exactly, starting with `http://` (not https). Use the same Wi-Fi. |
 
 Companion options: `--port 8765`, `--pin 1234` (set your own PIN), `--no-pin`, `--name "Dragon Table"`, `--data-dir <FGU data folder>`, `--no-web` (the -Web companion without the browser page).
