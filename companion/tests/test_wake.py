@@ -35,6 +35,11 @@ class FakeKeys:
     def user_holding_shift(self):
         return False
 
+    mouse = False
+
+    def mouse_down(self):
+        return self.mouse
+
     def shift(self, down, method):
         if down:
             self.taps += 1
@@ -56,6 +61,7 @@ def make_nudger(caught_up):
     n.methods = ["fake"]
     n.checking = False
     n.interval = 0.01
+    n.settle = 0
     return n, keys
 
 
@@ -89,4 +95,53 @@ def test_still_taps_while_fgu_has_not_caught_up(tmp_path):
     inbox.send({"type": "ping"})
     keys.foreground = True
     run_briefly(n)
+    assert keys.taps == 1
+
+
+def nudge_rig(tmp_path, monkeypatch, fgu_reacts):
+    """FGU in front; its wake-up count goes up on a tap only if fgu_reacts."""
+    import tablelink.nudge as nudge
+    monkeypatch.setattr(nudge, "CONFIRM_SECONDS", 0.05)
+    inbox = CommandInbox(tmp_path)
+    wakeups = [0]
+    n, keys = make_nudger(lambda: False)
+    n.wakeups = lambda: wakeups[0]
+    shift = keys.shift
+
+    def tap(down, method):
+        shift(down, method)
+        if not down and fgu_reacts:
+            wakeups[0] += 1
+    keys.shift = tap
+    inbox.on_write = n.request
+    keys.foreground = True
+    return inbox, n, keys
+
+
+def test_a_lost_tap_is_tried_again(tmp_path, monkeypatch):
+    inbox, n, keys = nudge_rig(tmp_path, monkeypatch, fgu_reacts=False)
+    inbox.send({"type": "ping"})
+    run_briefly(n, 1.0)
+    assert keys.taps == 3 and not n.pending   # then it waits for the next command or focus
+
+
+def test_a_confirmed_tap_is_enough(tmp_path, monkeypatch):
+    inbox, n, keys = nudge_rig(tmp_path, monkeypatch, fgu_reacts=True)
+    inbox.send({"type": "ping"})
+    run_briefly(n, 0.5)
+    assert keys.taps == 1
+
+
+def test_no_tap_mid_click_or_right_after_fgu_comes_to_the_front(tmp_path, monkeypatch):
+    inbox, n, keys = nudge_rig(tmp_path, monkeypatch, fgu_reacts=True)
+    keys.mouse = True                          # the click that brought FGU forward
+    inbox.send({"type": "ping"})
+    run_briefly(n, 0.2)
+    assert keys.taps == 0
+    keys.mouse = False
+    n.settle = 0.3
+    n._front_since = None
+    run_briefly(n, 0.15)                       # FGU only just in front
+    assert keys.taps == 0
+    run_briefly(n, 0.4)
     assert keys.taps == 1

@@ -28,6 +28,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from typing import Callable
 
 log = logging.getLogger("tablelink")
@@ -36,6 +37,8 @@ HOLD_SECONDS = 0.06   # several frames, so FGU sees the key state change
 MANUAL_HINT = "Tap Shift in FGU to bring device actions in."
 PROBLEM_RECHECK_SECONDS = 5.0
 CONFIRM_SECONDS = 1.5      # how long FGU gets to react to a nudge
+SETTLE_SECONDS = 0.3       # FGU just came to the front: let the click finish first
+MAX_TRIES = 3              # taps per batch of commands before waiting for the next focus/command
 
 
 def is_fgu_name(name: str) -> bool:
@@ -101,6 +104,11 @@ class WindowsBackend:
 
     def user_holding_shift(self) -> bool:
         return bool(self._user32.GetAsyncKeyState(self.VK_SHIFT) & 0x8000)
+
+    def mouse_down(self) -> bool:
+        """A mouse button is held (e.g. the click that brought FGU to the front):
+        a Shift tap now would turn it into a Shift-click."""
+        return any(self._user32.GetAsyncKeyState(vk) & 0x8000 for vk in (0x01, 0x02, 0x04))
 
     def shift(self, down: bool, method: str = "keybd_event") -> None:
         self._user32.keybd_event(self.VK_SHIFT, 0, 0 if down else self.KEYEVENTF_KEYUP, 0)
@@ -330,6 +338,9 @@ class Nudger:
                 log.warning("Unknown --nudge-method %r; choices here: %s", method, ", ".join(self.methods) or "none")
         self.method_index = 0
         self.checking = True        # still confirming that taps reach FGU
+        self.settle = SETTLE_SECONDS
+        self._front_since: float | None = None
+        self._misses = 0
 
     @property
     def method(self) -> str:
@@ -371,7 +382,7 @@ class Nudger:
             await asyncio.sleep(0.1)
             waited += 0.1
             after = self.wakeups()
-            if after is not None and after > before:
+            if (after is not None and after > before) or self.caught_up():
                 return True
         return False
 
@@ -413,17 +424,33 @@ class Nudger:
                 waiting_logged = False
                 log.debug("FGU picked up the commands without a nudge.")
                 continue
-            if not self.backend.fgu_is_foreground() or self.backend.user_holding_shift():
+            if not self.backend.fgu_is_foreground():
+                self._front_since = None
                 if not waiting_logged:
                     log.info("FGU not active (front app: %s); will nudge when FGU is focused.",
                              self.backend.front_app() or "unknown")
                     waiting_logged = True
                 continue
+            now = time.monotonic()
+            if self._front_since is None:
+                self._front_since = now
+            mouse_down = getattr(self.backend, "mouse_down", lambda: False)
+            if now - self._front_since < self.settle or self.backend.user_holding_shift() or mouse_down():
+                continue   # FGU just came to the front, or the GM is clicking / holding Shift
             self.pending = False
+            reached = await self.tap_and_confirm()
             if self.checking:
-                self._on_result(await self.tap_and_confirm())
+                self._on_result(reached)
+            elif reached is False:
+                # The tap got lost (FGU was busy, or still settling): try again.
+                self._misses += 1
+                if self._misses < MAX_TRIES:
+                    self.pending = True
+                else:
+                    log.info("FGU didn't pick up the nudge after %d tries. %s", MAX_TRIES, MANUAL_HINT)
+                    self._misses = 0
             else:
-                await self.tap()
+                self._misses = 0
                 log.debug("Nudged FGU (%s)", self.method)
 
 

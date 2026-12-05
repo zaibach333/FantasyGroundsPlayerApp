@@ -455,7 +455,11 @@ return function(encodeJSON, decodeJSON)
 			if not a then return {}; end
 			return { { type = "attack", startpos = a, endpos = a + 9, modifier = 5 } };
 		end,
-		convertParseAbilityToAction = function(_, t) return { type = t.type, modifier = t.modifier }; end,
+		-- The current 5E signature (rActor, nodePower, tAbility); tests can swap in the older one.
+		convertParseAbilityToAction = function(_, nodePower, t)
+			if not nodePower or type(t) ~= "table" then return nil; end
+			return { type = t.type, modifier = t.modifier };
+		end,
 		performAction = function(_, rActor, rAction, nodePower)
 			if rAction.type == "powersave" then
 				AM.performMultiAction(nil, rActor, "powersave", { { sType = "powersave", sDesc = "[SAVE VS] " .. rAction.save, aDice = {}, nMod = 0 } });
