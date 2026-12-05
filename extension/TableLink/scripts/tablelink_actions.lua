@@ -524,6 +524,18 @@ local function findNode(tCmd)
 end
 
 -- Is this node inside the actor's own record? (A device can only use its own sheet.)
+-- 5E's PowerManager.convertParseAbilityToAction gained an actor argument:
+-- (rActor, nodePower, tAbility) now, (nodePower, tAbility) in older rulesets.
+-- Lua can't ask a function how many arguments it takes, so try the current
+-- form, then the older one; a real action has a type.
+function npcAbilityToAction(rActor, nodePower, tAbility)
+	local function valid(bOK, r)
+		return bOK and type(r) == "table" and r.type ~= nil and r or nil;
+	end
+	return valid(pcall(PowerManager.convertParseAbilityToAction, rActor, nodePower, tAbility))
+		or valid(pcall(PowerManager.convertParseAbilityToAction, nodePower, tAbility));
+end
+
 local function checkOwnNode(rActor, sNodePath)
 	local sActor = ActorManager.getCreatureNodeName(rActor) or "";
 	if sActor == "" or sNodePath:sub(1, #sActor + 1) ~= (sActor .. ".") then
@@ -754,7 +766,8 @@ function registerStandardKinds()
 	end);
 
 	-- One rollable ability parsed from an NPC's trait/action text (5E), by its
-	-- position in the "actor_actions" list.
+	-- position in the "actor_actions" list. Used by NPC companions and by
+	-- shapeshifted forms.
 	TableLinkActions.registerKind("npcpower", function(rActor, tCmd)
 		checkOwnNode(rActor, tCmd.node or "");
 		local nodePower = findNode(tCmd);
@@ -763,7 +776,10 @@ function registerStandardKinds()
 		if not tAbility then
 			return false, "that ability changed; refresh the sheet";
 		end
-		local rAction = PowerManager.convertParseAbilityToAction(nodePower, tAbility);
+		local rAction = TableLinkActions.npcAbilityToAction(rActor, nodePower, tAbility);
+		if not rAction then
+			return false, "FGU couldn't turn that ability into a roll";
+		end
 		PowerManager.performAction(nil, rActor, rAction, nodePower);
 	end, function() return has(PowerManager, "parseNPCPowerDesc") and has(PowerManager, "convertParseAbilityToAction"); end);
 

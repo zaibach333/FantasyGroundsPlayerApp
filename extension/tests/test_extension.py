@@ -530,6 +530,19 @@ class NewFeatureTests(unittest.TestCase):
                              node="combattracker.list.id-00004.actions.id-00001", index=1, device="T")
         self.assertTrue(self.h.ack(cid)["ok"], self.h.ack(cid))
         self.assertEqual(self.rolls()[-1].rRoll.nMod, 5)
+        # Older 5E rulesets: convertParseAbilityToAction(nodePower, tAbility).
+        self.h.E.PowerManager.convertParseAbilityToAction = self.h.lua.eval(
+            "function(nodePower, t) if type(t) ~= 'table' then error('old signature') end "
+            "return { type = t.type, modifier = t.modifier + 1 } end")
+        cid = self.h.command("perform", actor="combattracker.list.id-00004", kind="npcpower",
+                             node="combattracker.list.id-00004.actions.id-00001", index=1, device="T")
+        self.assertTrue(self.h.ack(cid)["ok"], self.h.ack(cid))
+        self.assertEqual(self.rolls()[-1].rRoll.nMod, 6)
+        # A ruleset that can't convert it: the device hears about it, instead of a silent "ok".
+        self.h.E.PowerManager.convertParseAbilityToAction = self.h.lua.eval("function() return nil end")
+        cid = self.h.command("perform", actor="combattracker.list.id-00004", kind="npcpower",
+                             node="combattracker.list.id-00004.actions.id-00001", index=1, device="T")
+        self.assertFalse(self.h.ack(cid)["ok"])
         cid = self.h.command("perform", actor="combattracker.list.id-00004", kind="npcskill",
                              skill="Stealth", bonus=4, device="T")
         self.assertEqual(self.rolls()[-1].rRoll.sDesc, "[SKILL] Stealth")
